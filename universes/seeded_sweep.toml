@@ -1,0 +1,29 @@
+# Seeded control (paper Fig. 7, "seeded"): one hand-written replicator in a random 2^17 soup,
+# 128 epochs, many replicates. The paper reports takeover in ~22% of runs.
+seed = 11
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 131072
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 128
+max_steps = 8192
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 1
+
+[output]
+metrics_every = 16
+
+[sweep]
+replicates = 22

@@ -1,0 +1,43 @@
+# Open-ended evolution, energy-dependent survival: every cell stores up to 16384 energy and
+# regains `regen` per epoch; a collision may spend the pair's pooled energy (at most max_steps),
+# and a cell left with none starves (its bytes are reclaimed as zeros). A replicator that spins
+# until the budget runs out drains itself and its offspring. Experiment 4 in RESEARCH.md.
+# Seeds as in evo_baseline.toml.
+seed = 2026
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 4096
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 10000
+max_steps = 8192
+
+[energy]
+capacity = 16384
+regen = 2048
+starve = true
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+
+[sweep]
+"energy.regen" = [1024, 2048, 3072]
+"machine.schedule" = ["sequential", "concurrent"]
+replicates = 2

@@ -1,0 +1,37 @@
+# Open-ended evolution, concurrent schedule: both cells of a collision run their own code in
+# turn (Core War style), so the second cell is no longer defenceless. Experiment 2 in RESEARCH.md.
+seed = 2026
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 4096
+cell_len = 64
+
+[machine]
+kind = "head"
+schedule = "concurrent"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 10000
+max_steps = 8192
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+
+[sweep]
+space = [{ kind = "well_mixed" }, { kind = "grid", width = 64, radius = 2, wrap = true }]
+death_rate = [0.0, 0.01]
+"machine.copy_into" = ["any", "zero"]
+replicates = 2

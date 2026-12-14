@@ -1,0 +1,39 @@
+# Spontaneous emergence (paper Fig. 5): 11 independent primordial soups, no seeded programs.
+# Paper parameters: 2^17 random 64-byte BFF programs, well mixed, 2^13 steps per collision, 0.024% mutation.
+seed = 1
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 131072
+cell_len = 64
+init = "random"
+
+[machine]
+kind = "head"
+
+# Encoding law: which byte values mean which primitive. Every other byte is inert data.
+[machine.ops]
+h0_dec = "<"
+h0_inc = ">"
+h1_dec = "{"
+h1_inc = "}"
+dec = "-"
+inc = "+"
+copy_01 = "."
+copy_10 = ","
+loop_start = "["
+loop_end = "]"
+
+[time]
+epochs = 16384
+max_steps = 8192
+
+[output]
+metrics_every = 128
+stop_at_complexity = 1.5
+
+[sweep]
+replicates = 11

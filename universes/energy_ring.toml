@@ -1,0 +1,28 @@
+# Linear memory with an energy law: BFF on a ring; each cell stores up to 4096 energy and
+# regains 512 per epoch, so long-running programs starve their neighbourhood.
+seed = 5
+mutation_rate = 0.00024
+
+[space]
+kind = "ring"
+radius = 3
+
+[matter]
+cells = 32768
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+cost = { copy_01 = 2, copy_10 = 2 }
+
+[time]
+epochs = 16384
+max_steps = 8192
+
+[energy]
+capacity = 4096
+regen = 512
+
+[output]
+metrics_every = 128

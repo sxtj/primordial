@@ -1,0 +1,26 @@
+# Control: seed one hand-written replicator (paper Fig. 4) into a random soup.
+seed = 11
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 131072
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 128
+max_steps = 8192
+
+# A palindrome: it copies itself backwards into its partner, which reads the same.
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 1
+
+[output]
+metrics_every = 8

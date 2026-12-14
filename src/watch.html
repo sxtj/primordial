@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>compute · watch</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 13px ui-monospace, Menlo, monospace; }
+  #bar { position: fixed; inset: 0 0 auto 0; height: 36px; display: flex; gap: 10px; align-items: center; padding: 0 10px; background: #111; z-index: 1; }
+  button, select { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; font: inherit; padding: 3px 8px; }
+  #info { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  canvas { position: absolute; top: 36px; left: 0; width: 100%; height: calc(100% - 36px); object-fit: contain; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="play" title="space">pause</button>
+  <button id="step" title="right arrow">step</button>
+  <label>speed <select id="rate">
+    <option value="0" selected>max</option><option>1</option><option>4</option><option>16</option><option>64</option><option>256</option>
+  </select> epochs/s</label>
+  <label>view <select id="view" title="v"><option>bytes</option><option>species</option></select></label>
+  <button id="save" title="s">save snapshot</button>
+  <span id="info">connecting…</span>
+</div>
+<canvas id="c"></canvas>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+let paused = false, gen = 0;
+const ctl = q => fetch('/ctl?' + q);
+$('play').onclick = () => { paused = !paused; ctl('pause=' + (+paused)); $('play').textContent = paused ? 'play' : 'pause'; };
+$('step').onclick = () => ctl('step=1');
+$('rate').onchange = () => ctl('rate=' + $('rate').value);
+$('view').onchange = () => ctl('view=' + $('view').value);
+$('save').onclick = () => ctl('save=1');
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.key === ' ') { $('play').click(); e.preventDefault(); }
+  else if (e.key === 'ArrowRight') $('step').click();
+  else if (e.key === 'v') { $('view').selectedIndex ^= 1; $('view').onchange(); }
+  else if (e.key === 's') $('save').click();
+});
+async function loop() {
+  try {
+    const r = await fetch('/frame?after=' + gen);
+    if (r.status === 200) {
+      const w = +r.headers.get('x-width'), h = +r.headers.get('x-height');
+      const px = new Uint8ClampedArray(await r.arrayBuffer());
+      gen = +r.headers.get('x-gen');
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      g.putImageData(new ImageData(px, w, h), 0, 0);
+      $('info').textContent = r.headers.get('x-info');
+    }
+  } catch (e) {
+    $('info').textContent = 'disconnected (is compute watch still running?)';
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

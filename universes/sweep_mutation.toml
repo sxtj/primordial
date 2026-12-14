@@ -1,0 +1,25 @@
+# Mutation-rate ablation (paper Fig. 6), smaller soups so a laptop finishes it.
+seed = 100
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 16384
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 16384
+max_steps = 8192
+
+[output]
+metrics_every = 128
+stop_at_complexity = 2.0
+
+[sweep]
+mutation_rate = [0.0, 0.00024, 0.001]
+replicates = 4

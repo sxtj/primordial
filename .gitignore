@@ -1,0 +1,7 @@
+/target
+/runs
+.DS_Store
+# local media: raw footage, social edits, full-size video
+/vids
+/edit
+/emergence.mp4

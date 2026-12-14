@@ -1,0 +1,29 @@
+# Spontaneous emergence in 2-D: 22 independent 240x135 grids, headless. Replay any interesting
+# run with frames on: compute run runs/grid_sweep/run_NNNN/config.toml --set output.frame_every=250
+seed = 3
+mutation_rate = 0.00024
+
+[space]
+kind = "grid"
+width = 240
+radius = 2
+wrap = false
+
+[matter]
+cells = 32400
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 20000
+max_steps = 8192
+
+[output]
+metrics_every = 100
+stop_at_complexity = 2.0
+
+[sweep]
+replicates = 22

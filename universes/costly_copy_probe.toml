@@ -1,0 +1,42 @@
+# Costly copying, persistence probe: can known replicators survive when copying costs energy?
+# Seeds 8 palindromes (paper Fig. 4) and 8 copies of the replicator that emerged in
+# emergence_sweep run 0 into a random soup, then sweeps the price of one copy instruction
+# against how fast cells regain energy. Every cell stores up to 8192 energy; a collision may
+# spend the pair's pooled energy (and never more than max_steps).
+seed = 101
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 8192
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 512
+max_steps = 8192
+
+[energy]
+capacity = 8192
+regen = 8192
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 64
+
+[sweep]
+"machine.cost" = [{ copy_01 = 1, copy_10 = 1 }, { copy_01 = 4, copy_10 = 4 }, { copy_01 = 16, copy_10 = 16 }, { copy_01 = 64, copy_10 = 64 }, { copy_01 = 128, copy_10 = 128 }]
+"energy.regen" = [8192, 1024, 256]
+replicates = 4

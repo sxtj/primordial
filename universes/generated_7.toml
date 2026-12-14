@@ -1,0 +1,44 @@
+# procedurally generated universe, seed 7
+seed = 7
+mutation_rate = 0.0
+
+[space]
+kind = "ring"
+radius = 4
+
+[matter]
+cells = 16384
+cell_len = 32
+init = "random"
+
+[machine]
+kind = "head"
+
+[machine.ops]
+copy_10 = [95]
+dec = [116, 9, 190]
+h0_dec = [29, 139]
+h0_inc = [94, 100, 68]
+h0_to_ip = [250]
+h1_dec = [251, 90]
+h1_to_h0 = [167, 214]
+halt = [211, 66, 44]
+inc = [18]
+loop_end = [233, 186]
+loop_start = [20, 75]
+swap_heads = [213, 13, 150]
+zero = [243, 205, 193]
+
+[time]
+epochs = 16384
+max_steps = 2048
+
+[energy]
+capacity = 2048
+regen = 2048
+
+[output]
+metrics_every = 128
+snapshot_every = 0
+frame_every = 0
+events_every = 0

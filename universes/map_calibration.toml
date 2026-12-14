@@ -1,0 +1,26 @@
+# Calibrates the map of physics: plain BFF at the map's scale (16384 cells, 16384 epochs).
+# The fraction of these that show life is the yardstick for every generated law.
+seed = 7
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 16384
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 16384
+max_steps = 8192
+
+[output]
+metrics_every = 256
+stop_after_life = 512
+
+[sweep]
+replicates = 22

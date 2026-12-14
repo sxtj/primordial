@@ -1,0 +1,30 @@
+# Seeded 2D colonies: 20 hand-written replicators dropped into the 240x135 grid. Watch them
+# spread as patches (species_*.png) and diversify into variants.
+seed = 3
+mutation_rate = 0.00024
+
+[space]
+kind = "grid"
+width = 240
+radius = 2
+wrap = false
+
+[matter]
+cells = 32400
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 1000
+max_steps = 8192
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 20
+
+[output]
+metrics_every = 50
+frame_every = 50

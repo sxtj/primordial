@@ -1,0 +1,28 @@
+# Spatial soup (paper §2.2): 240x135 grid of BFF programs; only cells within Chebyshev
+# distance 2 can collide. This seed (replicate 20 of grid_sweep.toml) grows a spontaneous
+# replicator colony from the bottom-right corner around epoch 5200 (see species_*.png).
+seed = 2001053645947051602
+mutation_rate = 0.00024
+
+[space]
+kind = "grid"
+width = 240
+radius = 2
+wrap = false
+
+[matter]
+cells = 32400
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 8000
+max_steps = 8192
+
+[output]
+metrics_every = 100
+frame_every = 100
+snapshot_every = 2000

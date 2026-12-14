@@ -1,0 +1,37 @@
+# Open-ended evolution, Tierra-like reaper: copies land only on zero bytes (free memory) and
+# whole cells die at death_rate, their bytes reclaimed as zeros. Seeds as in evo_baseline.toml.
+seed = 2026
+mutation_rate = 0.00024
+death_rate = 0.01
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 4096
+cell_len = 64
+
+[machine]
+kind = "head"
+copy_into = "zero"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+
+[time]
+epochs = 10000
+max_steps = 8192
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+
+[sweep]
+space = [{ kind = "well_mixed" }, { kind = "grid", width = 64, radius = 2, wrap = true }]
+"death_rate" = [0.002, 0.01]
+replicates = 2
