@@ -1,6 +1,6 @@
-# compute
+# primordial
 
-A deterministic, parallel engine for building universes in which computational life can emerge.
+A deterministic, parallel engine (CLI and crate: `compute`) for building universes in which computational life can emerge.
 
 A universe is a block of memory plus a set of laws. Memory is `cells × cell_len` bytes, and every byte is both an instruction and data. Each epoch, cells that are neighbours in space collide. Their bytes are joined into one tape, the tape runs in place (it can rewrite itself and its partner), and it is split back into the two cells. The engine never copies a program on its behalf. Any reproduction you see is something programs do to each other.
 
