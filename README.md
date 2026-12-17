@@ -20,6 +20,9 @@ cargo build --release
 ./target/release/compute watch universes/bff_grid.toml        # watch it live in the browser
 ./target/release/compute video universes/bff_grid.toml --every 25   # timelapse MP4 (needs ffmpeg)
 ./target/release/compute ecology runs/x/snap_0006000.bin       # who beats whom among the commonest genotypes
+./target/release/compute invade runs/x/snap_0010000.bin --from runs/x/snap_0002000.bin  # does the past invade the present?
+./target/release/compute profile runs/x/snap_*.bin --top 3     # copy cost and essential instructions over time
+./target/release/compute run runs/x/snap_0005000.bin --fork 1 --epochs 8000  # an alternative future from a snapshot
 cargo run --release --example seeded_replicator               # library example: a replicator takes over
 cargo test --release                                          # semantics + determinism checks
 ```
@@ -63,7 +66,7 @@ Checked against the earlier runs: in the seeded sweep it flags 8 runs with life 
 | Matter | `[matter]` | `cells`, `cell_len`, `init = "random" \| "zero"`; `[[program]] code = "...", count = N` adds hand-written programs |
 | Instruction set | `[machine] kind = "head"` | `[machine.ops]` maps each primitive to the bytes that encode it (characters or byte arrays). Unlisted bytes are inert data. `[machine.cost]` sets the energy cost of each primitive. `copy_into = "zero"` makes copies land only on zero bytes (free substrate); the default is `"any"`. `schedule = "concurrent"` gives each cell of a collision its own pointer and heads, started at its own first byte, taking turns (Core War style); the default `"sequential"` is BFF's single pointer from the first cell. |
 | Time | `[time]` | `epochs`, `max_steps` (budget of one collision) |
-| Energy | `[energy]` (optional) | `capacity`, `regen`: cells store energy, colliding cells pool it as their budget and split what is left. `starve = true`: a cell left with no energy dies (bytes reclaimed as zeros) |
+| Energy | `[energy]` (optional) | `capacity`, `regen`: cells store energy, colliding cells pool it as their budget and split what is left. `starve = true`: a cell left with no energy dies (bytes reclaimed as zeros). `patch`, `contrast`: income on a checkerboard of `patch`-sized blocks, `regen × (1 ± contrast)`, same mean (grid coordinates; index blocks elsewhere) |
 | Death | `death_rate` | per-cell, per-epoch chance that the whole cell dies: its bytes are reclaimed as zeros and its lineage restarts |
 | Mutation | `mutation_rate` | per-byte, per-epoch replacement probability |
 | Decay | `decay_rate` | per-byte, per-epoch chance of falling back to zero (recycles substrate) |
@@ -172,7 +175,9 @@ Files a run writes:
 
 | File | Contents |
 |---|---|
-| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful (defined in `RESEARCH.md`) |
+| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful, collisions this epoch, mean replication depth of occupied cells (defined in `RESEARCH.md`) |
+| `abundant.csv` | per metrics row: `epoch,gid,count` for every abundant genotype (genotype lifetimes, sweeps, evolutionary activity) |
+| `genotypes.txt` | `gid epoch |program|` the first time each genotype became abundant |
 | `events.bin` | per epoch: `EVN2`, epoch u64, #collisions u32, #mutations u32, #decays u32, then 32-byte collision records (with the detected flows), then u32 mutated and decayed offsets (all little-endian; layout in `Universe::write_events`) |
 | `frame_*.png` / `species_*.png`, `final.png` / `final_species.png` | rendered frames, both views |
 | `snap_*.bin`, `final.bin` | snapshots |
@@ -189,4 +194,4 @@ High-order entropy is Shannon entropy minus compressed bits per byte, following 
 
 ## Layout
 
-`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `ecology.rs` (interaction assays), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example, `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.
+`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `ecology.rs` (interaction assays), `invade.rs` (invasion assay and genotype profiles), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example, `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.

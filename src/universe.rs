@@ -44,6 +44,8 @@ pub struct Universe {
     rng: Rng,
     mem: Vec<u8>,
     energy: Vec<u32>,
+    /// Per-slot income when the energy law is patchy; empty when uniform.
+    regen: Vec<u32>,
     space: Topology,
     machine: Box<dyn Machine>,
     // Reused per-epoch buffers: no allocation in steady state.
@@ -101,6 +103,7 @@ impl Universe {
     ) -> Result<Self, String> {
         let n = cfg.matter.cells as usize;
         Ok(Universe {
+            regen: cfg.energy.map_or(Vec::new(), |e| e.regen_map(&cfg.space, n)),
             space: Topology::build(&cfg.space, n, mix(cfg.seed ^ SPACE_SALT))?,
             machine: machine::build(&cfg.machine)?,
             cfg,
@@ -226,8 +229,14 @@ impl Universe {
             if en.starve {
                 self.starve();
             }
-            for e in &mut self.energy {
-                *e = e.saturating_add(en.regen).min(en.capacity);
+            if self.regen.is_empty() {
+                for e in &mut self.energy {
+                    *e = e.saturating_add(en.regen).min(en.capacity);
+                }
+            } else {
+                for (e, r) in self.energy.iter_mut().zip(&self.regen) {
+                    *e = e.saturating_add(*r).min(en.capacity);
+                }
             }
         }
         self.mutate();
@@ -495,4 +504,28 @@ fn sample(rng: &mut Rng, p: f64, n: usize, mut f: impl FnMut(&mut Rng, usize)) {
 
 fn diff(old: &[u8], new: &[u8]) -> u16 {
     old.iter().zip(new).filter(|(o, n)| o != n).count() as u16
+}
+
+/// Deliberate interventions on the state (forks, invasion assays). A universe changed by any of
+/// these is no longer a replay of its snapshot: its history diverges from the original's.
+impl Universe {
+    /// Reseed the dynamics RNG from its current state and `salt`. The same snapshot forked with
+    /// the same salt gives the same history; different salts give independent ones.
+    pub fn fork(&mut self, salt: u64) {
+        self.rng = Rng::new(mix(self.rng.0 ^ mix(salt)));
+    }
+    /// Overwrite cell `i` (energy, lineage and depth unchanged). `bytes.len()` must be `cell_len`.
+    pub fn set_cell(&mut self, i: usize, bytes: &[u8]) {
+        let l = self.cfg.matter.cell_len as usize;
+        assert_eq!(bytes.len(), l, "set_cell: cell is {l} bytes");
+        self.mem[i * l..(i + 1) * l].copy_from_slice(bytes);
+    }
+    /// Relabel cell `i`'s lineage (a value >= cells marks it for tracking) and depth.
+    pub fn set_lineage(&mut self, i: usize, lin: u32, depth: u16) {
+        (self.lineage[i], self.depth[i]) = (lin, depth);
+    }
+    /// The dynamics RNG: drawing from it changes the history that follows.
+    pub fn rng_mut(&mut self) -> &mut Rng {
+        &mut self.rng
+    }
 }

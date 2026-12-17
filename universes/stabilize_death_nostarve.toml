@@ -1,0 +1,40 @@
+# Experiment 9a control: the same background death without starvation. Is free space alone enough for heredity?
+seed = 2026
+mutation_rate = 0.00024
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 4096
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+schedule = "concurrent"
+
+[time]
+epochs = 3000
+max_steps = 8192
+
+[energy]
+capacity = 16384
+regen = 2048
+starve = false
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+snapshot_every = 1000
+
+[sweep]
+"death_rate" = [0.03, 0.1, 0.2]
+replicates = 2

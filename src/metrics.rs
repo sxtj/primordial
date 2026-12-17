@@ -70,8 +70,12 @@ pub struct Stats {
     /// Filled in by [`Novelty`]: genotypes abundant for the first time since the last row, and in all.
     pub novel: usize,
     pub established: usize,
-    /// Abundant genotypes as (genotype, count), for [`Novelty`].
-    pub abundant: Vec<(u64, u32)>,
+    /// Collisions in the last epoch (pairs formed; on a grid not every cell finds a partner).
+    pub collisions: usize,
+    /// Mean self-replication depth (generations behind the content) over occupied cells.
+    pub mean_depth: f64,
+    /// Abundant genotypes as (genotype, count, a cell holding it), for [`Novelty`] and `abundant.csv`.
+    pub abundant: Vec<(u64, u32, u32)>,
 }
 
 /// Genotypes count as abundant when they fill this many cells.
@@ -85,20 +89,23 @@ pub fn abundant_min(cells: usize) -> u32 {
 pub struct Novelty(HashSet<u64>);
 
 impl Novelty {
-    pub fn observe(&mut self, s: &mut Stats) {
-        s.novel = s.abundant.iter().filter(|(g, _)| self.0.insert(*g)).count();
+    /// Counts genotypes abundant for the first time; returns them as (genotype, cell holding it).
+    pub fn observe(&mut self, s: &mut Stats) -> Vec<(u64, u32)> {
+        let new: Vec<(u64, u32)> = s.abundant.iter().filter(|(g, ..)| self.0.insert(*g)).map(|&(g, _, c)| (g, c)).collect();
+        s.novel = new.len();
         s.established = self.0.len();
+        new
     }
 }
 
 pub const CSV_HEADER: &str = "epoch,high_order_entropy,entropy,compressed_bpb,op_frac,zero_frac,distinct_cells,top_count,\
 mean_steps,copies,self_copies,transfers,max_depth,lineages,top_lineage,hash,occupied,live,genotypes,eff_genotypes,\
-top_genotype,top_ops,hijacks,exchanges,species,eff_species,deaths,novel,established,top_gid,faithful,copies_occupied,faithful_occupied";
+top_genotype,top_ops,hijacks,exchanges,species,eff_species,deaths,novel,established,top_gid,faithful,copies_occupied,faithful_occupied,collisions,mean_depth";
 
 impl Stats {
     pub fn csv(&self) -> String {
         format!(
-            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{}",
+            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{},{},{:.2}",
             self.epoch,
             self.high_order_entropy,
             self.entropy,
@@ -131,7 +138,9 @@ impl Stats {
             self.top_gid,
             self.faithful,
             self.copies_occupied,
-            self.faithful_occupied
+            self.faithful_occupied,
+            self.collisions,
+            self.mean_depth
         )
     }
 }
@@ -177,10 +186,12 @@ pub fn measure(u: &Universe) -> Stats {
         ev.iter().map(|e| (0..2).filter(|&s| f(s, e)).count()).sum::<usize>()
     };
     let eco = ecology(u);
-    let mut per_lineage = vec![0u32; u.cells()];
-    for &l in u.lineage() {
-        per_lineage[l as usize] += 1;
-    }
+    // lineage ids may exceed the cell count (assay markers), so count by sorting
+    let mut lins = u.lineage().to_vec();
+    lins.sort_unstable();
+    let per_lineage: Vec<u32> = lins.chunk_by(|a, b| a == b).map(|r| r.len() as u32).collect();
+    let occ: Vec<usize> = (0..u.cells()).filter(|&i| u.cell(i).iter().any(|&b| b != 0)).collect();
+    let mean_depth = occ.iter().map(|&i| u.depth()[i] as f64).sum::<f64>() / occ.len().max(1) as f64;
     Stats {
         epoch: u.epoch(),
         high_order_entropy: hoe,
@@ -196,7 +207,7 @@ pub fn measure(u: &Universe) -> Stats {
         self_copies: count(&|s, e| e.flow[s] == Flow::Copy && e.by_source(s)),
         transfers: count(&|s, e| e.flow[s] == Flow::Transfer),
         max_depth: u.depth().iter().copied().max().unwrap_or(0),
-        lineages: per_lineage.iter().filter(|&&c| c > 0).count(),
+        lineages: per_lineage.len(),
         top_lineage: per_lineage.iter().copied().max().unwrap_or(0) as usize,
         hash: u.hash(),
         hijacks: count(&|s, e| e.flow[s] == Flow::Copy && !e.by_source(s)),
@@ -205,6 +216,8 @@ pub fn measure(u: &Universe) -> Stats {
         copies_occupied: count(&|s, e| e.flow[s] == Flow::Copy && e.occupied[s]),
         faithful_occupied: count(&|s, e| e.flow[s] == Flow::Copy && e.faithful[s] && e.occupied[s]),
         deaths: u.deaths(),
+        collisions: ev.len(),
+        mean_depth,
         novel: 0,
         established: 0,
         ..eco
@@ -272,7 +285,7 @@ fn ecology(u: &Universe) -> Stats {
     let class = detect::classes(u.machine());
     let (occupied, groups) = genotypes(u);
     let min = abundant_min(u.cells());
-    let abundant: Vec<(u64, u32)> = groups.iter().take_while(|g| g.0 >= min).map(|g| (g.1, g.0)).collect();
+    let abundant: Vec<(u64, u32, u32)> = groups.iter().take_while(|g| g.0 >= min).map(|g| (g.1, g.0, g.2)).collect();
     // species: single-linkage over the most common abundant genotypes by shared skeleton
     let reps: Vec<(u32, Vec<u32>)> =
         groups.iter().take_while(|g| g.0 >= min).take(256).map(|g| (g.0, skeleton(&class, u.cell(g.2 as usize)))).collect();

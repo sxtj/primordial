@@ -1,0 +1,45 @@
+# Experiment 8 (RESEARCH.md): 50,000 epochs on a 128x128 torus, concurrent schedule, starvation; uniform
+# income (patch = 0) against patchy income (16-wide checkerboard, rich 3072 / poor 1024 per epoch).
+seed = 2026
+mutation_rate = 0.00024
+
+[space]
+kind = "grid"
+width = 128
+radius = 1
+wrap = true
+
+[matter]
+cells = 16384
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+schedule = "concurrent"
+
+[time]
+epochs = 50000
+max_steps = 8192
+
+[energy]
+capacity = 16384
+regen = 2048
+starve = true
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+snapshot_every = 5000
+
+[sweep]
+"energy.patch" = [0, 16]
+"energy.contrast" = [0.5]
+replicates = 2

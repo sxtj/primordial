@@ -9,6 +9,7 @@
 pub mod config;
 pub mod detect;
 pub mod ecology;
+pub mod invade;
 pub mod machine;
 pub mod map;
 pub mod metrics;

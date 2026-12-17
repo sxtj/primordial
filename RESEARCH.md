@@ -400,6 +400,178 @@ is 7,300–8,200.
     and then pair it with a copy loop that targets the cleared bytes. In 10,000 epochs at this
     mutation rate it did not happen.
 
+## Experiment 6: the two regimes of starving concurrent populations
+
+- **H6**: the high-turnover state H holds while the population spends its whole income. Starvation then frees slots,
+  and copies into empty slots are faithful. Once programs spend less than their income nobody starves, every copy lands
+  on an occupied cell, copies become hybrids and fidelity collapses: the low-turnover state L. L is absorbing.
+- **Config**: `universes/regimes.toml` (the `evo_energy` base: well-mixed 4,096 cells, concurrent, capacity 16,384,
+  starvation, 5,000 epochs) with regen 1,024 / 2,048 / 3,072 × 8 replicates, and `universes/regimes_nostarve.toml`
+  (regen 2,048, no starvation, 8 replicates).
+- **Commands**: `compute sweep universes/regimes.toml`, `compute sweep universes/regimes_nostarve.toml`,
+  `scripts/regimes.py runs/regimes runs/regimes_nostarve`.
+- **Classifier** (`scripts/regimes.py`, last 1,000 epochs): starvation deaths per 1,000 cells, fidelity into empty
+  (`fid_e`) and occupied (`fid_o`) cells, the share of copies that land in empty cells, and spend = energy spent /
+  energy income (mean steps × collisions / (regen × cells); the collision factor matters on grids).
+
+| condition | runs in H (empty share > 0.5, fidelity > 0.65) | H runs: starv./1000, fidelity, empty share, spend | L runs: starv./1000, fidelity, empty share, spend |
+|---|---|---|---|
+| regen 1,024 | 0 / 8 | – | 3–14, 0.04–0.37, 0.01–0.07, 0.55–0.73 |
+| regen 2,048 | 2 / 8 (reps 0 and 3) | 199–205, 0.84–0.91, 0.78, 0.99–1.00 | 2–15, 0.02–0.13, 0.01–0.08, 0.55–0.73 |
+| regen 3,072 | 1 / 8 (rep 1); 3 intermediate; 1 extinct (rep 7) | 93, 0.69, 0.56, 1.00 | 12–118, 0.13–0.47, 0.06–0.29, 0.83–1.00 |
+| regen 2,048, no starvation | 0 / 8 | – | 0, 0.08–0.09, 0.00, 1.00 |
+
+**Results**
+- **Fidelity into empty cells is high in every state** (0.56–1.00). What separates H from L is where copies land:
+  78% of copies go into empty cells in H, 1–8% in L. Overall fidelity is the empty share times `fid_e` plus the rest
+  times `fid_o` (0.01–0.6). So heredity under the concurrent schedule is a free-space problem.
+- **Bimodal at regen ≤ 2,048**: starvation deaths are either above ~200 per 1,000 cells per epoch or below 16. Nothing
+  sits between. At regen 3,072 the gap fills in (deaths 12–118, fidelity 0.13–0.69): the intermediate state D of
+  `runs/exp4/conc_3072` (old run 10), where the `{.>{.>` sweep happened.
+- **Spend separates the states on well-mixed space** (H 0.99–1.00, L 0.55–0.73). At regen 3,072 the L-like runs still
+  spend 0.83–0.88, so spend is not sufficient on its own.
+- **Switches**: every L run at regen ≤ 2,048 had left H by epoch 400–800 (one at 1,800); at 3,072 at 600, 3,200 and
+  3,600. No run switched L → H in 5,000 epochs (32 runs), nor in the old 10,000-epoch runs, nor so far in the 50k-epoch grid
+  runs (experiment 8a). L is absorbing under the concurrent schedule.
+- **Without starvation there is no H at all** (0/8, fidelity 0.08–0.09, zero free space).
+- **Commitment (forks).** `compute run snap.bin --fork S` reseeds a snapshot's dynamics (`runs/forks/run.sh`):
+  - H run 8 forked at epoch 2,500 (8 salts, to 5,000): 8 / 8 stay H (fidelity 0.82–0.96, starvation 191–208 / 1000).
+  - run 9 forked at epoch 500, while it was still H (754 starvations per epoch): 8 / 8 fall into L by 2,000
+    (fidelity 0.10–0.12, starvation 5–7 / 1000). The original switched between 500 and 600.
+- **The switch is a selective sweep, not drift.** In run 9 the genotype `{[{.>] ]   <  …  <   ] ]>.{[{` (`8009dc2e`)
+  went from 33 cells at epoch 500 to 2,424 at 600 (`abundant.csv`), replacing the H dominant `{[{.>]-] … ]-]>.{[{`.
+  Mean steps per collision fell from 4,030 to 2,950 as it spread and starvation fell from 754 to 76 per epoch. Its fate
+  was fixed in all 8 forks.
+- **H6, revised (supported):** H is undermined by its own selection. In H, starvation removes the cells that spend most,
+  so a genotype that spends less per collision outlives its rivals and sweeps. Once it dominates, nobody starves, free
+  space disappears, copies land on occupied cells and heredity collapses: a tragedy of the commons over free space.
+  The saving is in how the sweeper behaves in pairs, not alone: `compute profile` gives the sweeper `8009dc2e` a solo
+  copy cost of 616 steps (epoch 1,000) against 570 for the genotype it replaced (epoch 500), yet mean steps per
+  collision fell by ~1,080 as it spread. Tracing the pair behaviour with `compute trace` is still open.
+  Prediction: any law that supplies free space independently of spending should hold heredity while keeping selection on
+  cost. Experiment 9a tests that.
+
+## Experiment 7: invasion time shift (is there directional adaptation?)
+
+- **Tool**: `compute invade present.bin --from source.bin --top 3 --copies C --reps R --epochs E` (`src/invade.rs`).
+  Each rep forks the present (`fork(salt)`), picks C random live cells, and in the invader arm overwrites them with one
+  of the source's top genotypes; the paired control arm only marks the same cells. Marked lineage is followed by the
+  engine's flow detector. `w = ln((m_inv+0.5)/(C+0.5)) − ln((m_ctl+0.5)/(C+0.5))`. Drivers: `scripts/timeshift.sh`,
+  analysis `scripts/invasion.py`.
+- **H7**: under a law with heredity and selection, later genotypes beat earlier ones: w(past → present) < 0 and
+  w(future → past) > 0, absent in controls.
+
+**Instrument lessons (kept so they are not repeated)**
+- **40 copies (1%) over 100–300 epochs is noise.** Lineage survival is a coin flip (4–13 of 16 reps); se 0.6–1.4
+  (`runs/invade_exp4`, `runs/invade_r8`, stopped). 400 copies (10%) read at t = 20–50 epochs gives se 0.05–0.15
+  between forks.
+- **Forks of one snapshot pair are pseudo-replicates.** Between-fork se is tiny while between-run results change sign;
+  the unit of replication is the run.
+- **Exact-copy counts do not measure fitness.** In state D (`conc_3072`) every invader's exact copies are gone within
+  25–50 epochs (hybridized). Against residents the count is dominated by how many residents already hold the program;
+  `scripts/invasion.py` now reports only the excess over the paired control, and lineage w is the measure used below.
+- **Home advantage.** Any foreign genotype at 10% does worse than the residents' own (e.g. future genotypes into
+  present 3,000 of `long_death` run 0: −0.2 to −0.8). Kin collisions copy faithfully while foreign ones hybridize, so
+  selection here is positively frequency-dependent. One-directional "past < present" therefore proves nothing; the
+  test is the asymmetry `A_d(a,b) = [w(b→a) − w(a→a)] − [w(a→b) − w(b→b)]` for epochs a < b, which cancels a
+  symmetric home advantage and each population's invasibility. A_d > 0: later genotypes are better.
+
+**Results** (`long_death`, experiment 8b; 400 copies, 16 forks, w at t = 20, mean over the top 3 genotypes)
+
+| run | law | A_d(1000, 3000) | A_d(1000, 9000) | A_d(3000, 9000) |
+|---|---|---|---|---|
+| 0 | death 0.2 + starvation | +0.56 | +1.70 | +0.96 |
+| 1 | death 0.2 + starvation | −1.54 | −2.74 | −1.11 |
+| 2 | death 0.2 + starvation | −1.73 | −2.85 | −0.25 |
+| 3 | death 0.2 + starvation | −2.36 | −2.62 | +0.17 |
+| 4 | death 0.2, no starvation | +0.06 | −0.77 | −0.53 |
+| 5 | death 0.2, no starvation | −1.81 | −1.19 | +0.83 |
+
+- **H7 not supported.** Only run 0 shows later genotypes beating earlier ones. In runs 1–3 the reverse holds: early
+  genotypes invade later populations (w −0.3 to +0.6) while later genotypes fail in early ones (−0.7 to −2.3). The
+  no-starvation controls lean the same way, more weakly. So the change is not specific to starvation selection.
+- A plausible reading, untested: early populations are diverse, so robustness against foreign contact pays; later
+  populations are near-monocultures (effective genotypes 4–15), redundant instructions are lost (experiment 8b), and the
+  streamlined genotypes do badly when put back among diverse early residents. That is adaptation to a changing biotic
+  context, or loss of unused robustness by drift; this assay cannot tell them apart.
+- In H run 8 of `regimes` (no background death) the same dominant `[[{.>]>] … ]>]>.{[[` held from epoch 200 to 5,000;
+  the noisy 40-copy matrix showed no past/present difference.
+
+## Experiment 8: 50,000-epoch runs
+
+- **Configs**: 8a `universes/long_grid.toml` (grid 128², starvation, regen 2,048, patch 0 and patch 16 / contrast 0.5,
+  2 reps each) and `long_grid_nostarve.toml`; 8b `universes/long_death.toml` (well-mixed 4,096, death 0.2, starvation
+  true/false × 4 reps, snapshots every 1,000); 8c `universes/long_death_grid.toml` (8b's law on the 128² grid, 2 reps).
+- **Commands**: `compute sweep` on each; `scripts/regimes.py`, `scripts/activity.py`, `compute profile`.
+
+**8a: starvation alone on a large grid.** All 4 runs (uniform and patchy income) were in L by epoch 400–700 and stayed
+there for 32,000–44,000 epochs (still running): fidelity 0.04–0.15, 1–2% of copies into empty cells. Patchy income did
+not help (failed hypothesis: poor patches did not keep free space). Newly abundant genotypes dwindle: genotypes first reaching
+abundance per 10,000 epochs in run 1 fell 543 → 181 → 65 → 39 → 13.
+
+**8b: background death 0.2 + starvation, well-mixed.**
+- **Heredity holds for 50,000 epochs**: fidelity 0.69–0.83 in the last 1,000 epochs of all 4 runs (no-starvation
+  controls 0.48–0.54), 40–72% of copies into empty cells.
+- **Selection on cost holds**: dominants copy themselves and halt (352–415 steps); the controls' dominants never halt
+  (8,192).
+- **One bout of streamlining, then stasis.** In runs 0, 2 and 3 the dominant lost redundant instructions (ops 17–24 →
+  14–16) by epoch ~20,000 and then stopped changing; run 1's dominant barely changed in 50,000 epochs. Solo copy cost
+  stayed flat (352–415). Diversity is low (effective genotypes 4–15).
+- **Starvation still causes 43–47 of ~217 deaths per 1,000 cells per epoch** at the end (about 21%).
+- **Newly abundant genotypes** (first reaching abundance, per 10,000 epochs, `scripts/activity.py`): starvation runs
+  0 and 2 fell from 580–801 to 85–103 in the last window; run 1 stayed at ~300–790; run 3 went 1,040 → 196, then a
+  burst of 770. The no-starvation controls stayed at 1,840–3,600. Confound: there is no neutral shadow model, and the
+  starvation runs are far less diverse (effective genotypes 4–15 against 38–190), so fewer variants cross the abundance
+  threshold mechanically. This is not evidence of less innovation.
+
+**8c: the same law on the 128² grid.** Fidelity 0.81–0.87, 68–69% of copies into empty cells. But starvation stops:
+on the grid each cell takes part in ~0.76 collisions per epoch (6,200 collisions for 16,384 cells) against 1 on
+well-mixed space, so each collision has more income to spend, and once the
+dominants copy-then-halt (solo cost 570–614 at epoch 2,500 → 326–386 by 20,000–50,000), nobody starves (starvation
+deaths ≈ 0; spend 0.10 of income in run 0 and 0.73 in run 1 at the end). After the early selection for cheap copying
+the grid runs are a concurrent reaper (experiment 2) with no ongoing selection on cost. Run 0's newly abundant genotypes
+per 10,000 epochs fell 1,998 → 611 (same confound as 8b).
+
+**Status of the objective.** Background death + starvation is the first law here that holds agency, heredity and
+contact together with selection on efficiency for 50,000 epochs. It still converges: a short phase of streamlining, then
+a near-monoculture in stasis, with no replicated directional adaptation (experiment 7). Sustained Darwinian evolution
+is not achieved. The missing ingredient now looks like a reason for the optimum to keep moving; in these runs the only
+selective target is a cheap, faithful self-copy, which is quickly reached.
+
+## Experiment 9a: does background death keep the high-fidelity state? (screen)
+
+- **H9a**: if free space is the missing ingredient, background death (free space that does not depend on how
+  efficient the population is) should hold H, with starvation still selecting for efficiency.
+- **Config**: `universes/stabilize_death.toml` (regen 2,048, starvation, death_rate 0.01 / 0.03 / 0.1 / 0.2,
+  4 replicates, 3,000 epochs; with death the histories diverge from `regimes.toml`'s from epoch 1, so these are
+  independent runs, not paired ones)
+  and `universes/stabilize_death_nostarve.toml` (no starvation, death_rate 0.03 / 0.1 / 0.2, 2 replicates).
+- **Commands**: `compute sweep` on both, `scripts/regimes.py`, `compute profile final.bin --top 3`.
+
+| death_rate | starvation | fidelity | empty share | starvation deaths / 1000 cells | spend | eff. genotypes | dominant copy cost (solo) |
+|---|---|---|---|---|---|---|---|
+| 0 (regimes reps 0–3) | yes | 0.03–0.91 (2 H, 2 L) | 0.01–0.78 | 2–205 | 0.55–1.00 | 6–1,984 | 315–358 |
+| 0.01 | yes | 0.03–0.24 | 0.03–0.10 | 0–7 | 0.49–0.68 | 135–2,426 | – |
+| 0.03 | yes | 0.11–0.71 (1 H) | 0.11–0.63 | 1–175 | 0.34–1.00 | 68–2,181 | 356–365 |
+| 0.1 | yes | 0.34–0.64 | 0.34–0.57 | 2–133 | 0.66–1.00 | 30–1,643 | 316–495 |
+| **0.2** | yes | **0.60–0.84** | **0.44–0.68** | 40–44 | 0.97–0.98 | 13–52 | **358–410** |
+| 0.03 | no | 0.20–0.22 | 0.08–0.10 | – | 1.00 | 173–260 | – |
+| 0.1 | no | 0.47–0.55 | 0.28–0.32 | – | 1.00 | 27–59 | 8,192 (never halts) |
+| 0.2 | no | 0.55–0.66 | 0.51–0.58 | – | 1.00 | 70–179 | 8,192 (never halts) |
+
+**Results**
+- **Death 0.01 does not hold H** (failed hypothesis at that rate, as experiment 2 found without energy): 0 / 4 runs.
+- **Death 0.2 holds the high-fidelity state in 4 / 4 runs** (fidelity 0.60–0.84 against 0.02–0.13 in L), with a few
+  dominant genotypes (effective 13–52).
+- **Starvation selection survives it.** Starvation now causes only ~20% of deaths (40–44 of ~213 per 1,000 cells), but the dominant genotypes copy
+  themselves and halt (358–410 steps), while the same law without starvation keeps spinning programs that never halt
+  (8,192 steps). Fidelity is also higher with starvation (0.60–0.84 against 0.55–0.66).
+- **Free space alone restores much of the heredity** (no starvation, death 0.2: fidelity 0.55–0.66). That part is
+  close to experiment 2's concurrent reaper. What starvation adds is directional selection on cost.
+- **Background death is a candidate law, not yet a result**: it gives agency (concurrent), heredity (0.6–0.8) and
+  contact (copies into any byte), plus selection on efficiency. Whether that sustains adaptation is tested by the
+  50k-epoch runs and invasion matrices of experiments 7 and 8.
+
 ## Synthesis
 
 **Why dominant replicators converge (supported).** Under BFF's sequential schedule only the
@@ -426,6 +598,7 @@ not this neutrality.
 | concurrent reaper | yes | yes (0.98) | no | neutral; competes only for free space |
 | + `zero` primitive (predation) | yes | yes | possible | predation never evolved in 10,000 epochs |
 | energy + starvation | either | 0.83 into empty cells, 0.29 into occupied (run 6) | yes | cheaper copying (5–25×) and loop unrolling: **the only directional adaptation seen** |
+| + background death 0.2 (exp. 8b, 9a) | yes | yes (0.69–0.83 for 50,000 epochs) | yes | selection on cost kept; streamlining, then stasis; no replicated directional adaptation (exp. 7) |
 
 **Discoveries**
 1. **The first-mover asymmetry** of sequential execution explains neutral convergence.
@@ -460,6 +633,10 @@ not this neutrality.
   fitness.
 
 ## Next experiments, ranked
+
+Status 2026-12-17: items 1–3 below were run as experiments 6–9a. Starvation alone decays into L (free space lost to a
+selected frugal genotype); local income did not prevent it; background death holds heredity but evolution then stalls.
+The current ranked list is in `HANDOFF.md`.
 
 1. **Start from the energy regime that adapts.** Concurrent schedule, regen 2,048 or 3,072,
    starvation. Run longer (50,000+ epochs), at larger scale, and on a grid. Then:

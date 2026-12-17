@@ -22,8 +22,12 @@ fn cfg(space: Space, energy: Option<Energy>) -> Config {
 fn spaces() -> Vec<(Space, Option<Energy>)> {
     vec![
         (Space::WellMixed, None),
-        (Space::Ring { radius: 2 }, Some(Energy { capacity: 2000, regen: 300, starve: true })),
+        (Space::Ring { radius: 2 }, Some(Energy { capacity: 2000, regen: 300, starve: true, patch: 0, contrast: 0.0 })),
         (Space::Grid { width: 32, radius: 2, wrap: false }, None),
+        (
+            Space::Grid { width: 32, radius: 1, wrap: true },
+            Some(Energy { capacity: 2000, regen: 300, starve: true, patch: 8, contrast: 0.5 }),
+        ),
         (Space::Graph { degree: 6, rewire: 0.2, edges: None }, None),
     ]
 }

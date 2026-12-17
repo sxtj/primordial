@@ -18,8 +18,9 @@ type R<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const USAGE: &str = "\
 usage:
-  compute run <config.toml | snapshot.bin> [--out DIR] [--epochs N] [--threads N] [--set key=value]...
-      run one universe (from a snapshot: continue / replay it exactly) until epoch N
+  compute run <config.toml | snapshot.bin> [--out DIR] [--epochs N] [--threads N] [--fork S] [--set key=value]...
+      run one universe (from a snapshot: continue / replay it exactly) until epoch N;
+      --fork S reseeds a snapshot's dynamics with salt S: an alternative future, not a replay
   compute sweep <config.toml> [--out DIR] [--threads N]
       expand [sweep] and run every universe in parallel, one thread each
   compute map <count> [--seed S] [--cells N] [--epochs N] [--out DIR] [--threads N] [--set key=value]...
@@ -32,6 +33,12 @@ usage:
   compute render <snapshot.bin> <out.png> [--species]
   compute trace <snapshot.bin> <cell_a> <cell_b> [--max N]
       replay one collision step by step (instruction pointer and heads)
+  compute invade <present.bin> --from <source.bin> [--top K] [--copies C] [--epochs E] [--reps R]
+                 [--every S] [--threads N] [--out FILE.csv]
+      invasion assay: put C copies of each of source's K commonest genotypes into forks of the present
+      population, follow their lineage for E epochs against a paired control; fitness summary on stderr
+  compute profile <snapshot.bin>... [--top K]
+      CSV of the K commonest genotypes: replicates alone (each order), its cost, essential instructions
   compute video <config.toml | snapshot.bin> [--out FILE.mp4] [--epochs N] [--every K] [--fps F]
                 [--view bytes|species] [--height H] [--crf Q] [--threads N] [--set key=value]...
       film a universe: one frame every K epochs (a timelapse; default ~20 s of video), encoded to MP4 by ffmpeg
@@ -48,6 +55,8 @@ fn main() {
         Some("render") if args.len() >= 3 => cmd_render(&args[1..]),
         Some("ecology") if args.len() >= 2 => cmd_ecology(&args[1..]),
         Some("trace") if args.len() >= 4 => cmd_trace(&args[1..]),
+        Some("invade") if args.len() >= 2 => cmd_invade(&args[1..]),
+        Some("profile") if args.len() >= 2 => cmd_profile(&args[1..]),
         Some("video") if args.len() >= 2 => cmd_video(&args[1..]),
         Some("watch") if args.len() >= 2 => cmd_watch(&args[1..]),
         _ => Err(USAGE.into()),
@@ -104,7 +113,13 @@ fn open(path: &str, args: &[String]) -> R<Universe> {
 }
 
 fn cmd_run(args: &[String]) -> R<()> {
-    let u = open(&args[0], args)?;
+    let mut u = open(&args[0], args)?;
+    if let Some(salt) = flag(args, "--fork")? {
+        if !fs::read(&args[0])?.starts_with(b"CUSNAP") {
+            return Err("--fork needs a snapshot (a config file already has its own seed)".into());
+        }
+        u.fork(salt);
+    }
     let target = flag(args, "--epochs")?.unwrap_or(u.config().time.epochs);
     let out = out_dir(args, &args[0])?;
     let s = drive(u, &out, target, threads(args)?, true)?;
@@ -159,8 +174,24 @@ fn drive(mut u: Universe, out: &Path, target: u64, threads: usize, verbose: bool
     const WINDOW: usize = 64;
     let mut births = std::collections::VecDeque::with_capacity(WINDOW + 1);
     let mut novelty = metrics::Novelty::default();
-    let mut s = metrics::measure(&u);
-    novelty.observe(&mut s);
+    // per metrics row: every abundant genotype's count, and each genotype's program when first abundant
+    let mut abundant = BufWriter::new(File::create(out.join("abundant.csv"))?);
+    writeln!(abundant, "epoch,gid,count")?;
+    let mut programs = BufWriter::new(File::create(out.join("genotypes.txt"))?);
+    writeln!(programs, "# gid, epoch first abundant, |program| (0 = zero byte, space = other data)")?;
+    let mut observe = |u: &Universe| -> R<Stats> {
+        let mut s = metrics::measure(u);
+        for (g, cell) in novelty.observe(&mut s) {
+            writeln!(programs, "{g:016x} {} |{}|", s.epoch, glyphs(u, cell as usize))?;
+        }
+        for (g, n, _) in &s.abundant {
+            writeln!(abundant, "{},{g:016x},{n}", s.epoch)?;
+        }
+        programs.flush()?;
+        abundant.flush()?;
+        Ok(s)
+    };
+    let mut s = observe(&u)?;
     let mut log = |s: &Stats, csv: &mut BufWriter<File>| -> R<()> {
         writeln!(csv, "{}", s.csv())?;
         csv.flush()?; // rows are rare; keep the file live for monitoring
@@ -203,14 +234,12 @@ fn drive(mut u: Universe, out: &Path, target: u64, threads: usize, verbose: bool
             save_snapshot(&u, &out.join(format!("snap_{e:07}.bin")))?;
         }
         if every(e, o.metrics_every) || e == target {
-            s = metrics::measure(&u);
-            novelty.observe(&mut s);
+            s = observe(&u)?;
             log(&s, &mut csv)?;
         }
     }
     if s.epoch != u.epoch() {
-        s = metrics::measure(&u);
-        novelty.observe(&mut s);
+        s = observe(&u)?;
         log(&s, &mut csv)?;
     }
     csv.flush()?;
@@ -563,4 +592,51 @@ fn cmd_watch(args: &[String]) -> R<()> {
     let target = flag(args, "--epochs")?.unwrap_or(u.config().time.epochs);
     let save_dir = out_dir(args, &args[0])?.join("watch");
     watch::serve(u, flag(args, "--port")?.unwrap_or(8000), threads(args)?, target, &save_dir)
+}
+
+/// Invasion assay (see `compute::invade`): forks of the present population, CSV out, summary on stderr.
+fn cmd_invade(args: &[String]) -> R<()> {
+    use compute::invade::{self, Opts};
+    let from: String = flag(args, "--from")?.ok_or("invade needs --from <source.bin>")?;
+    let d = Opts::default();
+    let o = Opts {
+        top: flag(args, "--top")?.unwrap_or(d.top),
+        copies: flag(args, "--copies")?,
+        epochs: flag(args, "--epochs")?.unwrap_or(d.epochs),
+        reps: flag(args, "--reps")?.unwrap_or(d.reps),
+        every: flag(args, "--every")?.unwrap_or(d.every),
+        threads: threads(args)?,
+    };
+    let rows = invade::run(&fs::read(&args[0])?, &fs::read(&from)?, &o)?;
+    let src = load(&from)?;
+    let programs: Vec<String> = compute::ecology::players(&src, o.top).iter().map(|p| glyphs(&src, p.cell as usize)).collect();
+    let mut w: Box<dyn Write> = match flag::<PathBuf>(args, "--out")? {
+        Some(p) => Box::new(BufWriter::new(File::create(p)?)),
+        None => Box::new(BufWriter::new(std::io::stdout().lock())),
+    };
+    writeln!(w, "{}", invade::HEADER)?;
+    for r in &rows {
+        writeln!(w, "{}", r.csv())?;
+    }
+    w.flush()?;
+    eprint!("{}", invade::summary(&rows, &programs));
+    Ok(())
+}
+
+/// Solo profile of each snapshot's commonest genotypes, as CSV on stdout.
+fn cmd_profile(args: &[String]) -> R<()> {
+    let k: usize = flag(args, "--top")?.unwrap_or(10);
+    println!("epoch,rank,count,ops,solo_first,solo_second,cost_first,cost_second,essential,program");
+    for path in args.iter().take_while(|a| !a.starts_with("--")) {
+        let u = load(path)?;
+        for (i, p) in compute::ecology::players(&u, k).iter().enumerate() {
+            let f = compute::invade::profile(&u, &p.code);
+            println!(
+                "{},{i},{},{},{},{},{},{},{},{}",
+                u.epoch(), p.count, f.ops, f.solo[0] as u8, f.solo[1] as u8, f.cost[0], f.cost[1],
+                f.essential.map_or(String::new(), |e| e.to_string()), csv_quote(&glyphs(&u, p.cell as usize))
+            );
+        }
+    }
+    Ok(())
 }

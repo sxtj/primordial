@@ -95,6 +95,33 @@ pub struct Energy {
     /// Starvation: a cell whose energy is 0 after the collisions dies (bytes reclaimed as zeros).
     #[serde(default, skip_serializing_if = "is_false")]
     pub starve: bool,
+    /// Patchy income: with `patch` > 0, slots form a checkerboard of `patch`-wide squares (grid; on
+    /// other spaces, runs of `patch` cells by index) that gain `regen * (1 + contrast)` (rich) or
+    /// `regen * (1 - contrast)` (poor) per epoch. Mean income is unchanged; 0 = uniform.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub patch: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub contrast: f64,
+}
+
+impl Energy {
+    /// Income of every slot per epoch; empty when uniform (every slot gains `regen`).
+    pub fn regen_map(&self, space: &Space, cells: usize) -> Vec<u32> {
+        if self.patch == 0 {
+            return Vec::new();
+        }
+        let p = self.patch as usize;
+        let (rich, poor) = ((self.regen as f64 * (1.0 + self.contrast)).round() as u32, (self.regen as f64 * (1.0 - self.contrast)).round() as u32);
+        (0..cells)
+            .map(|i| {
+                let block = match space {
+                    Space::Grid { width, .. } => i % *width as usize / p + i / *width as usize / p,
+                    _ => i / p,
+                };
+                if block % 2 == 0 { rich } else { poor }
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,6 +139,10 @@ fn one() -> u32 {
 
 fn is_false(x: &bool) -> bool {
     !x
+}
+
+fn is_zero_u32(x: &u32) -> bool {
+    *x == 0
 }
 
 fn is_zero(x: &f64) -> bool {
@@ -172,6 +203,9 @@ impl Config {
         check((0.0..=1.0).contains(&self.decay_rate), "decay_rate must be in [0, 1]")?;
         check((0.0..=1.0).contains(&self.death_rate), "death_rate must be in [0, 1]")?;
         check(self.time.max_steps >= 1, "time.max_steps must be >= 1")?;
+        if let Some(e) = &self.energy {
+            check((0.0..=1.0).contains(&e.contrast), "energy.contrast must be in [0, 1]")?;
+        }
         check(self.seed <= i64::MAX as u64, "seed must fit in 63 bits (TOML integers are signed)")?;
         match &self.space {
             Space::WellMixed => {}
@@ -301,7 +335,7 @@ pub fn generate(seed: u64, cells: u32, epochs: u64) -> Config {
     let log_uniform = |r: &mut Rng, lo: f64, hi: f64| (10f64.powf(lo + (hi - lo) * r.unit()) * 1e7).round() / 1e7;
     let mutation_rate = if r.below(4) == 0 { 0.0 } else { log_uniform(&mut r, -5.0, -2.5) };
     let decay_rate = if r.below(2) == 0 { 0.0 } else { log_uniform(&mut r, -4.0, -2.0) };
-    let energy = (r.below(2) == 0).then(|| Energy { capacity: max_steps, regen: max_steps / (1 + r.below(8) as u32), starve: false });
+    let energy = (r.below(2) == 0).then(|| Energy { capacity: max_steps, regen: max_steps / (1 + r.below(8) as u32), starve: false, patch: 0, contrast: 0.0 });
     Config {
         seed,
         mutation_rate,
@@ -353,6 +387,16 @@ max_steps = 64
             let back = Config::parse(&c.to_toml()).unwrap();
             assert_eq!(back.to_toml(), c.to_toml());
         }
+    }
+
+    #[test]
+    fn patchy_income_is_a_checkerboard_with_the_same_mean() {
+        let e = Energy { capacity: 100, regen: 10, starve: true, patch: 2, contrast: 0.5 };
+        let m = e.regen_map(&Space::Grid { width: 4, radius: 1, wrap: true }, 16);
+        assert_eq!(&m[..8], &[15, 15, 5, 5, 15, 15, 5, 5]);
+        assert_eq!(&m[8..12], &[5, 5, 15, 15]);
+        assert_eq!(m.iter().sum::<u32>(), 160);
+        assert!(Energy { patch: 0, ..e }.regen_map(&Space::WellMixed, 16).is_empty());
     }
 
     #[test]
