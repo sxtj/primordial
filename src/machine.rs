@@ -42,10 +42,23 @@ pub struct Exec {
     pub halt: Halt,
 }
 
+/// One executed instruction, as `trace` records it. `ip`, `h0` and `h1` are tape offsets before it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// Whose pointer ran it: 0 the first cell's, 1 the second's (always 0 in the sequential schedule).
+    pub thread: u8,
+    pub op: u8,
+    pub ip: u16,
+    pub h0: u16,
+    pub h1: u16,
+    /// Set if it was a copy that wrote a byte: (offset read, offset written).
+    pub copy: Option<(u16, u16)>,
+}
+
 pub trait Machine: Send + Sync {
-    /// Execute `tape` in place until it halts or spends `budget`. With `trace`, push
-    /// `[ip, h0, h1, instruction byte]` before every executed instruction.
-    fn run(&self, tape: &mut [u8], budget: u32, trace: Option<&mut Vec<[u16; 4]>>) -> Exec;
+    /// Execute `tape` in place until it halts or spends `budget`. With `trace`, push every
+    /// executed instruction.
+    fn run(&self, tape: &mut [u8], budget: u32, trace: Option<&mut Vec<Step>>) -> Exec;
     /// 0 for inert data, otherwise 1 + primitive id (drives rendering colours and metrics).
     fn class(&self, byte: u8) -> u8;
     /// Printable glyph: the primitive's symbol, `0` for the zero byte, space for other data.
@@ -257,7 +270,7 @@ impl HeadMachine {
         None
     }
 
-    fn exec<const TRACE: bool>(&self, tape: &mut [u8], budget: u32, trace: &mut Vec<[u16; 4]>) -> Exec {
+    fn exec<const TRACE: bool>(&self, tape: &mut [u8], budget: u32, trace: &mut Vec<Step>) -> Exec {
         let n = tape.len();
         let (mut ip, mut h0, mut h1, mut used, mut first) = (0usize, 0usize, 0usize, 0u32, 0u32);
         let mut copies = [[0u32; 2]; 2];
@@ -276,7 +289,7 @@ impl HeadMachine {
                 first += c;
             }
             if TRACE {
-                trace.push([ip as u16, h0 as u16, h1 as u16, tape[ip] as u16]);
+                trace.push(Step { thread: 0, op: tape[ip], ip: ip as u16, h0: h0 as u16, h1: h1 as u16, copy: None });
             }
             match op {
                 Nop => {}
@@ -289,10 +302,16 @@ impl HeadMachine {
                 Copy01 if self.copy_any || tape[h1] == 0 => {
                     tape[h1] = tape[h0];
                     copies[(ip >= half) as usize][(h1 >= half) as usize] += 1;
+                    if TRACE {
+                        trace.last_mut().unwrap().copy = Some((h0 as u16, h1 as u16));
+                    }
                 }
                 Copy10 if self.copy_any || tape[h0] == 0 => {
                     tape[h0] = tape[h1];
                     copies[(ip >= half) as usize][(h0 >= half) as usize] += 1;
+                    if TRACE {
+                        trace.last_mut().unwrap().copy = Some((h1 as u16, h0 as u16));
+                    }
                 }
                 Copy01 | Copy10 => {}
                 LoopStart if tape[h0] == 0 => match self.partner(tape, ip, 1) {
@@ -320,7 +339,7 @@ impl HeadMachine {
     /// that starts at its own cell (thread t's position v is tape index `(t * half + v) % n`), so
     /// the second cell's view is the first's, rotated. They take one instruction each in turn from
     /// one shared budget; a pointer stops when it walks off the end of its view or halts.
-    fn exec_concurrent<const TRACE: bool>(&self, tape: &mut [u8], budget: u32, trace: &mut Vec<[u16; 4]>) -> Exec {
+    fn exec_concurrent<const TRACE: bool>(&self, tape: &mut [u8], budget: u32, trace: &mut Vec<Step>) -> Exec {
         let n = tape.len();
         let half = n / 2;
         let at = |base: usize, v: usize| if base + v >= n { base + v - n } else { base + v };
@@ -352,7 +371,7 @@ impl HeadMachine {
             }
             let (p0, p1) = (at(base, *h0), at(base, *h1));
             if TRACE {
-                trace.push([pip as u16, p0 as u16, p1 as u16, tape[pip] as u16]);
+                trace.push(Step { thread: t as u8, op: tape[pip], ip: pip as u16, h0: p0 as u16, h1: p1 as u16, copy: None });
             }
             match op {
                 Nop => {}
@@ -365,10 +384,16 @@ impl HeadMachine {
                 Copy01 if self.copy_any || tape[p1] == 0 => {
                     tape[p1] = tape[p0];
                     copies[t][(p1 >= half) as usize] += 1;
+                    if TRACE {
+                        trace.last_mut().unwrap().copy = Some((p0 as u16, p1 as u16));
+                    }
                 }
                 Copy10 if self.copy_any || tape[p0] == 0 => {
                     tape[p0] = tape[p1];
                     copies[t][(p0 >= half) as usize] += 1;
+                    if TRACE {
+                        trace.last_mut().unwrap().copy = Some((p1 as u16, p0 as u16));
+                    }
                 }
                 Copy01 | Copy10 => {}
                 LoopStart if tape[p0] == 0 => match self.partner_in(tape, base, *ip, 1) {
@@ -420,7 +445,7 @@ impl HeadMachine {
 }
 
 impl Machine for HeadMachine {
-    fn run(&self, tape: &mut [u8], budget: u32, trace: Option<&mut Vec<[u16; 4]>>) -> Exec {
+    fn run(&self, tape: &mut [u8], budget: u32, trace: Option<&mut Vec<Step>>) -> Exec {
         match (trace, self.concurrent) {
             (Some(t), false) => self.exec::<true>(tape, budget, t),
             (None, false) => self.exec::<false>(tape, budget, &mut Vec::new()),

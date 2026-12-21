@@ -1,4 +1,4 @@
-use compute::config::{Config, Energy, Init, Matter, Output, Space, Time};
+use compute::config::{Config, Disease, Energy, Init, Matter, Output, Space, Target, Time};
 use compute::machine::{CopyInto, MachineCfg, Schedule, Symbols, bff};
 use compute::universe::LIFE_DEPTH;
 use compute::{Universe, metrics};
@@ -14,6 +14,7 @@ fn cfg(space: Space, energy: Option<Energy>) -> Config {
         machine: bff(),
         time: Time { epochs: 40, max_steps: 1 << 13 },
         energy,
+        disease: None,
         programs: vec![],
         output: Output::default(),
     }
@@ -163,4 +164,89 @@ fn solo_replication_depends_on_schedule() {
         assert_eq!(p[0].count, 8);
         assert_eq!(compute::ecology::solo(&u, &p[0]), want);
     }
+}
+
+/// A soup seeded with a replicator, so identical programs meet, under a disease law.
+fn sick(disease: Option<Disease>) -> Config {
+    let mut code = b"[[{.>]-]".to_vec();
+    code.resize(56, b' ');
+    code.extend_from_slice(b"]-]>.{[[");
+    let programs = vec![compute::config::Program { code: Symbols::Bytes(code), count: 64 }];
+    Config { disease, programs, death_rate: 0.05, ..concurrent(cfg(Space::WellMixed, None)) }
+}
+
+const SAME: Disease = Disease { rate: 1.0, start: 0, end: None, target: Target::Same };
+
+#[test]
+fn disease_is_deterministic_and_survives_a_snapshot() {
+    for target in [Target::Same, Target::Random, Target::Method] {
+        let c = sick(Some(Disease { rate: 0.5, target, ..SAME }));
+        let one = run(&c, 30, 1);
+        assert_eq!(one.hash(), run(&c, 30, 8).hash());
+        let mut bytes = Vec::new();
+        run(&c, 15, 8).save(&mut bytes).unwrap();
+        let mut resumed = Universe::load(&mut bytes.as_slice()).unwrap();
+        (0..15).for_each(|_| resumed.step(8));
+        assert_eq!((resumed.hash(), resumed.diseased()), (one.hash(), one.diseased()));
+    }
+}
+
+/// Outside `start..end` the law does nothing at all: same hash as the twin without it.
+#[test]
+fn disease_leaves_history_alone_until_start_and_stops_at_end() {
+    let mut twin = Universe::new(sick(None)).unwrap();
+    let mut u = Universe::new(sick(Some(Disease { start: 20, end: Some(25), ..SAME }))).unwrap();
+    for e in 0..40 {
+        assert_eq!(u.hash() == twin.hash(), e <= 20, "epoch {e}");
+        twin.step(8);
+        u.step(8);
+        assert_eq!(!u.diseased().is_empty(), (20..25).contains(&e), "epoch {e}");
+    }
+    assert!(Config::parse(&sick(Some(Disease { start: 5, end: Some(5), ..SAME })).to_toml()).is_err());
+}
+
+/// A targeted disease kills exactly the non-empty pairs that match, and nothing else.
+#[test]
+fn disease_spares_those_that_do_not_match() {
+    for target in [Target::Same, Target::Method] {
+        let mut u = Universe::new(sick(Some(Disease { target, ..SAME }))).unwrap();
+        let class = compute::detect::classes(u.machine());
+        let full = |c: &[u8]| c.iter().any(|&b| b != 0);
+        let (mut killed, mut spared, mut disguised) = (0, 0, 0);
+        for _ in 0..30 {
+            let before: Vec<Vec<u8>> = (0..u.cells()).map(|i| u.cell(i).to_vec()).collect();
+            u.step(8);
+            for e in u.events() {
+                let (a, b) = (&before[e.a as usize], &before[e.b as usize]);
+                let method = |c: &[u8]| compute::method::of(u.machine(), c);
+                let twins = compute::detect::same_program(&class, a, b);
+                let matched = full(a) && full(b) && if target == Target::Same { twins } else { method(a).is_some() && method(a) == method(b) };
+                assert_eq!(u.diseased().contains(&(e.a, e.b)), matched);
+                killed += matched as usize;
+                disguised += (matched && !twins) as usize;
+                spared += (full(a) && full(b) && !matched) as usize;
+                // dead before the collision: it saw two empty cells
+                assert!(!matched || e.occupied == [false; 2]);
+            }
+        }
+        assert!(killed > 20 && spared > 1000, "{target:?}: killed {killed}, spared {spared}");
+        assert_eq!(disguised > 0, target == Target::Method, "{target:?}: {disguised}");
+    }
+}
+
+/// Configs from before the method law keep their histories: hashes from compute-4ae681d-77a85e48, which predates it.
+/// (Mutation uses `f64::ln`, so another platform's libm could in principle differ.)
+#[test]
+fn older_laws_keep_their_hashes() {
+    for (disease, hash) in [
+        (None, 0x9c868d3fb14f0e19),
+        (Some(SAME), 0x5d70507381ed2b54),
+        (Some(Disease { rate: 0.5, target: Target::Random, ..SAME }), 0x7077f689fefc4d3d),
+    ] {
+        let c = sick(disease);
+        assert_eq!(run(&c, 30, 8).hash(), hash, "{}", c.to_toml());
+    }
+    // a method disease that never strikes is no disease
+    let c = sick(Some(Disease { rate: 0.0, target: Target::Method, ..SAME }));
+    assert_eq!(run(&c, 30, 8).hash(), run(&sick(None), 30, 8).hash());
 }

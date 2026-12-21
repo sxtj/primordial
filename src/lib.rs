@@ -12,6 +12,7 @@ pub mod ecology;
 pub mod invade;
 pub mod machine;
 pub mod map;
+pub mod method;
 pub mod metrics;
 pub mod render;
 pub mod rng;

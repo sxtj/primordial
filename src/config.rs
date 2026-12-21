@@ -26,6 +26,9 @@ pub struct Config {
     /// Optional energy law. Without it every collision may spend `time.max_steps`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<Energy>,
+    /// Optional disease law. Without it, meeting your own kind is harmless.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disease: Option<Disease>,
     /// Hand-written programs dropped into random cells at epoch 0.
     #[serde(default, rename = "program", skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<Program>,
@@ -124,6 +127,33 @@ impl Energy {
     }
 }
 
+/// Disease law: when two non-empty cells are paired and `target` matches them, both die before
+/// their collision runs, with probability `rate`, in epochs `start..end`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disease {
+    pub rate: f64,
+    #[serde(default)]
+    pub start: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
+    #[serde(default)]
+    pub target: Target,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// Pairs holding the same program (`detect::same_program`; two cells of pure data also match).
+    #[default]
+    Same,
+    /// Any pair of non-empty cells: the control that kills without looking at the program.
+    Random,
+    /// Pairs that copy the same way, whatever they look like: both cells are run alone and their
+    /// [`crate::method`]s compared. A cell with no method never matches.
+    Method,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
@@ -205,6 +235,10 @@ impl Config {
         check(self.time.max_steps >= 1, "time.max_steps must be >= 1")?;
         if let Some(e) = &self.energy {
             check((0.0..=1.0).contains(&e.contrast), "energy.contrast must be in [0, 1]")?;
+        }
+        if let Some(d) = &self.disease {
+            check((0.0..=1.0).contains(&d.rate), "disease.rate must be in [0, 1]")?;
+            check(d.end.is_none_or(|e| e > d.start), "disease.end must be after disease.start")?;
         }
         check(self.seed <= i64::MAX as u64, "seed must fit in 63 bits (TOML integers are signed)")?;
         match &self.space {
@@ -346,6 +380,7 @@ pub fn generate(seed: u64, cells: u32, epochs: u64) -> Config {
         machine: MachineCfg::Head(HeadCfg { ops, cost, copy_into, schedule: Default::default() }),
         time: Time { epochs, max_steps },
         energy,
+        disease: None,
         programs: Vec::new(),
         output: Output { metrics_every: 128, ..Output::default() },
     }

@@ -7,6 +7,7 @@
 
 use crate::config::Space;
 use crate::machine::PRIMS;
+use crate::metrics;
 use crate::universe::Universe;
 use std::io::{self, Write};
 
@@ -18,6 +19,30 @@ pub enum View {
     /// make-up look alike wherever their code sits), brightness = instruction density.
     /// Replicator colonies show up as lit patches on a dark pre-life background.
     Species,
+    /// One flat colour per exact program (the genotype identity of `metrics::genotype_ids`), at
+    /// full brightness whatever the cell did. Empty cells black, debris dark grey.
+    Genotype,
+}
+
+impl std::str::FromStr for View {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "bytes" => Ok(View::Bytes),
+            "species" => Ok(View::Species),
+            "genotype" => Ok(View::Genotype),
+            _ => Err(format!("view `{s}`: expected bytes, species or genotype")),
+        }
+    }
+}
+
+/// Colour of a genotype: hue, brightness and saturation all come from its identity, so a program
+/// keeps its colour across frames, runs and clips.
+/// shortcut: hashed colours, so two of thousands of programs can look alike; assign colours by rank if that misleads.
+pub fn genotype_colour(gid: u64) -> [u8; 3] {
+    let part = |shift: u32| (gid >> shift & 0xFFFF) as f64 / 65536.0;
+    let (white, value) = (0.45 * part(16), 0.65 + 0.35 * part(32));
+    hue(part(48)).map(|c| ((c as f64 * (1.0 - white) + 255.0 * white) * value) as u8)
 }
 
 /// Returns (width, height, RGB8 pixels).
@@ -45,8 +70,13 @@ pub fn frame(u: &Universe, view: View) -> (usize, usize, Vec<u8>) {
         0 => None,
         k => Some(hue((k - 1) as f64 / (PRIMS.len() - 1) as f64)),
     });
+    let ids = if view == View::Genotype { metrics::genotype_ids(u) } else { Vec::new() };
     for c in 0..n {
         let cell = u.cell(c);
+        let flat = ids.get(c).map(|id| match id {
+            Some(g) => genotype_colour(*g),
+            None => [40 * cell.iter().any(|&b| b != 0) as u8; 3],
+        });
         let (mut sum, mut ops) = ([0f64; 3], 0usize);
         for rgb in cell.iter().filter_map(|&b| colour[b as usize]) {
             (0..3).for_each(|k| sum[k] += rgb[k] as f64);
@@ -55,12 +85,13 @@ pub fn frame(u: &Universe, view: View) -> (usize, usize, Vec<u8>) {
         let peak = sum.iter().copied().fold(1.0, f64::max);
         let density = (4.0 * ops as f64 / l as f64).min(1.0);
         let species = sum.map(|v| (v / peak * 255.0 * density) as u8);
-        let gain = [0.35, 0.7, 1.0][act[c] as usize];
+        let gain = if flat.is_some() { 1.0 } else { [0.35, 0.7, 1.0][act[c] as usize] };
         for (j, &b) in cell.iter().enumerate() {
             let rgb = match (view, colour[b as usize]) {
                 (View::Bytes, Some(rgb)) => rgb,
                 (View::Bytes, None) => [(b != 0) as u8 * (20 + b / 6); 3],
                 (View::Species, _) => species,
+                (View::Genotype, _) => flat.unwrap_or_default(),
             };
             let p = px(c, j);
             for k in 0..3 {
@@ -85,7 +116,7 @@ pub fn frame(u: &Universe, view: View) -> (usize, usize, Vec<u8>) {
 pub fn stamp(img: &mut [u8], w: usize, h: usize, n: u64) {
     const DIGITS: [u16; 10] = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF]; // 3x5, row-major
     let text = n.to_string();
-    let k = (h.max(w / 2) / 180).max(1); // pixels per font pixel
+    let k = h.max(w / 2).div_ceil(180); // pixels per font pixel
     let (bw, bh) = ((text.len() * 4 + 1) * k, 7 * k);
     for y in 0..bh.min(h) {
         for x in 0..bw.min(w) {
@@ -147,6 +178,30 @@ fn crc32(data: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use super::{View, frame};
+    use crate::{Universe, config::Config};
+
+    #[test]
+    fn genotype_view_is_one_colour_per_program() {
+        let cfg = r#"
+seed = 1
+space = { kind = "well_mixed" }
+matter = { cells = 4, cell_len = 64, init = "zero" }
+machine = { kind = "head", ops = { h0_inc = ">", h1_dec = "{", inc = "+", copy_01 = ".", loop_start = "[", loop_end = "]" } }
+time = { epochs = 1, max_steps = 64 }
+"#;
+        let mut u = Universe::new(Config::parse(cfg).unwrap()).unwrap();
+        let cell = |s: &str| format!("{s:64}").into_bytes();
+        u.set_cell(0, &cell("[{.>]    ]>.{["));
+        u.set_cell(1, &cell("   [{.>]]>.{[")); // the same program, respaced
+        u.set_cell(2, &cell("[{.>] +  ]>.{[")); // one stray instruction
+        let (w, _, img) = frame(&u, View::Genotype);
+        let px = |x: usize, y: usize| <[u8; 3]>::try_from(&img[(y * w + x) * 3..][..3]).unwrap();
+        assert_eq!((px(0, 0), px(7, 7)), (px(8, 0), px(8, 0)));
+        assert_ne!(px(0, 0), px(0, 8));
+        assert_eq!(px(8, 8), [0; 3], "empty cells are black");
+    }
+
     #[test]
     fn stamp_draws_digits() {
         let (w, h) = (40, 20);

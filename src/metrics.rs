@@ -2,9 +2,10 @@
 //! compressed bits per byte: ~0 for noise, large when memory is full of copies of a structure.
 
 use crate::detect::{self, Flow};
+use crate::method::{self, Method};
 use crate::rng;
 use crate::universe::Universe;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -65,8 +66,16 @@ pub struct Stats {
     /// they share half of their instruction 4-mers, see [`skeleton`]): species count and effective number.
     pub species: usize,
     pub eff_species: f64,
-    /// Cells reclaimed by the death law in the last epoch.
+    /// Cells reclaimed by the death and starvation laws in the last epoch.
     pub deaths: u32,
+    /// Cells killed by the disease law in the last epoch (not part of `deaths`).
+    pub disease_deaths: usize,
+    /// How occupied cells copy (see [`crate::method`]), commonest first: (method, cells that have it,
+    /// cells with no method under the law's cap that show this one given the full step budget:
+    /// slow copiers, which the method disease cannot see).
+    pub methods: Vec<(Method, u32, u32)>,
+    /// Occupied cells with no method.
+    pub no_method: usize,
     /// Filled in by [`Novelty`]: genotypes abundant for the first time since the last row, and in all.
     pub novel: usize,
     pub established: usize,
@@ -100,12 +109,13 @@ impl Novelty {
 
 pub const CSV_HEADER: &str = "epoch,high_order_entropy,entropy,compressed_bpb,op_frac,zero_frac,distinct_cells,top_count,\
 mean_steps,copies,self_copies,transfers,max_depth,lineages,top_lineage,hash,occupied,live,genotypes,eff_genotypes,\
-top_genotype,top_ops,hijacks,exchanges,species,eff_species,deaths,novel,established,top_gid,faithful,copies_occupied,faithful_occupied,collisions,mean_depth";
+top_genotype,top_ops,hijacks,exchanges,species,eff_species,deaths,novel,established,top_gid,faithful,copies_occupied,faithful_occupied,collisions,mean_depth,disease_deaths,\
+methods,top_method_share,no_method_share";
 
 impl Stats {
     pub fn csv(&self) -> String {
         format!(
-            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{},{},{:.2}",
+            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{},{},{:.2},{},{},{:.4},{:.4}",
             self.epoch,
             self.high_order_entropy,
             self.entropy,
@@ -140,7 +150,11 @@ impl Stats {
             self.copies_occupied,
             self.faithful_occupied,
             self.collisions,
-            self.mean_depth
+            self.mean_depth,
+            self.disease_deaths,
+            self.methods.iter().filter(|m| m.1 > 0).count(),
+            self.methods.first().map_or(0, |m| m.1) as f64 / self.occupied.max(1) as f64,
+            self.no_method as f64 / self.occupied.max(1) as f64
         )
     }
 }
@@ -192,6 +206,7 @@ pub fn measure(u: &Universe) -> Stats {
     let per_lineage: Vec<u32> = lins.chunk_by(|a, b| a == b).map(|r| r.len() as u32).collect();
     let occ: Vec<usize> = (0..u.cells()).filter(|&i| u.cell(i).iter().any(|&b| b != 0)).collect();
     let mean_depth = occ.iter().map(|&i| u.depth()[i] as f64).sum::<f64>() / occ.len().max(1) as f64;
+    let (methods, no_method) = methods(u, &occ);
     Stats {
         epoch: u.epoch(),
         high_order_entropy: hoe,
@@ -216,12 +231,36 @@ pub fn measure(u: &Universe) -> Stats {
         copies_occupied: count(&|s, e| e.flow[s] == Flow::Copy && e.occupied[s]),
         faithful_occupied: count(&|s, e| e.flow[s] == Flow::Copy && e.faithful[s] && e.occupied[s]),
         deaths: u.deaths(),
+        disease_deaths: 2 * u.diseased().len(),
         collisions: ev.len(),
         mean_depth,
+        methods,
+        no_method,
         novel: 0,
         established: 0,
         ..eco
     }
+}
+
+/// Census for [`Stats::methods`] and [`Stats::no_method`] over the cells `occ`.
+fn methods(u: &Universe, occ: &[usize]) -> (Vec<(Method, u32, u32)>, usize) {
+    let mut seen: HashMap<&[u8], (Option<Method>, bool)> = HashMap::new();
+    let mut count: BTreeMap<Method, (u32, u32)> = BTreeMap::new();
+    let mut none = 0;
+    for &i in occ {
+        let (found, slow) = *seen.entry(u.cell(i)).or_insert_with(|| match u.method(i) {
+            Some(m) => (Some(m), false),
+            None => (method::within(u.machine(), u.cell(i), u.config().time.max_steps), true),
+        });
+        none += slow as usize;
+        if let Some(m) = found {
+            let c = count.entry(m).or_default();
+            (c.0, c.1) = (c.0 + !slow as u32, c.1 + slow as u32);
+        }
+    }
+    let mut all: Vec<(Method, u32, u32)> = count.into_iter().map(|(m, (n, slow))| (m, n, slow)).collect();
+    all.sort_by_key(|&(_, n, slow)| std::cmp::Reverse((n, slow)));
+    (all, none)
 }
 
 /// exp(Shannon entropy) of a set of counts: the number of equally common types with the same diversity.
@@ -233,29 +272,31 @@ fn effective(counts: impl Iterator<Item = u32> + Clone) -> f64 {
     (-counts.filter(|&c| c > 0).map(|c| c as f64 / n).map(|p| p * p.ln()).sum::<f64>()).exp()
 }
 
-/// Live cells grouped by genotype: (occupied cells, [(count, genotype, first cell)] most common first).
-pub fn genotypes(u: &Universe) -> (usize, Vec<(u32, u64, u32)>) {
+/// Every cell's genotype; `None` for cells that are not live (empty or debris).
+pub fn genotype_ids(u: &Universe) -> Vec<Option<u64>> {
     let class = detect::classes(u.machine());
     let (mut buf, mut rev) = (Vec::new(), Vec::new());
-    let mut ids: Vec<(u64, u32)> = Vec::with_capacity(u.cells());
-    let mut occupied = 0;
     let (l, p) = (u.cell(0).len() as f64, class.iter().filter(|&&c| c != 0).count() as f64 / 256.0);
     let dense = (l * p + 4.0 * (l * p * (1.0 - p)).sqrt()).ceil() as usize;
-    for i in 0..u.cells() {
+    let id = |i| {
         let c = u.cell(i);
-        if !c.iter().any(|&b| b != 0) {
-            continue;
-        }
-        occupied += 1;
-        if c.iter().filter(|&&b| class[b as usize] != 0).count() >= dense || detect::signature(&class, c).len() >= 3 {
+        let live = c.iter().any(|&b| b != 0) && (c.iter().filter(|&&b| class[b as usize] != 0).count() >= dense || detect::signature(&class, c).len() >= 3);
+        live.then(|| {
             // genotype = the instruction sequence, in whichever orientation sorts first
             buf.clear();
             buf.extend(c.iter().copied().filter(|&b| class[b as usize] != 0));
             rev.clear();
             rev.extend(buf.iter().rev());
-            ids.push((rng::hash(0, std::cmp::min(&buf, &rev)), i as u32));
-        }
-    }
+            rng::hash(0, std::cmp::min(&buf, &rev))
+        })
+    };
+    (0..u.cells()).map(id).collect()
+}
+
+/// Live cells grouped by genotype: (occupied cells, [(count, genotype, first cell)] most common first).
+pub fn genotypes(u: &Universe) -> (usize, Vec<(u32, u64, u32)>) {
+    let occupied = (0..u.cells()).filter(|&i| u.cell(i).iter().any(|&b| b != 0)).count();
+    let mut ids: Vec<(u64, u32)> = genotype_ids(u).into_iter().enumerate().filter_map(|(i, g)| Some((g?, i as u32))).collect();
     ids.sort_unstable();
     let mut groups: Vec<(u32, u64, u32)> = ids.chunk_by(|x, y| x.0 == y.0).map(|r| (r.len() as u32, r[0].0, r[0].1)).collect();
     groups.sort_unstable_by(|x, y| y.cmp(x));

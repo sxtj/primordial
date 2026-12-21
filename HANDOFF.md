@@ -1,22 +1,38 @@
 # Handoff: sustained Darwinian evolution beyond replicator takeover
 
-Status, 2026-12-17 ~16:00. Experiments 6, 7, 8, 9a are written up in RESEARCH.md (results, failed hypotheses, instrument
-lessons). Code is uncommitted in the working tree; `cargo test --release` passes (19 unit + 6 determinism + 3 invade).
+Status, 2026-12-20. Experiments 6–11 are written up in RESEARCH.md. `cargo test --release` passes (23 unit + 10 determinism + 4 invade). Nothing is running.
 
-### Still running (all deterministic; rerun the same command with the same frozen binary if lost)
+Frozen binaries: `runs/bin/compute-4ae681d-ec0704e1` (current, Experiment 11: adds `target = "method"`, `methods.csv`, the method columns and
+whose pointer ran each step in `trace`), `-187124ce` (Experiment 10 sweeps), `-77a85e48` (Experiment 10 analysis: plus
+`--view genotype` and the `core` column in `profile`), `compute-67af814-98f3e24a` (Experiment 6–9 sweeps), `-73235cb7` (Experiment 7
+invasions). Never run long jobs from `target/release`.
 
-| pid | what | output | state at ~16:30 |
-|---|---|---|---|
-| 21556 | `runs/bin/compute-67af814-98f3e24a sweep universes/long_grid.toml --threads 4` | `runs/long_grid/` | 34k–47k of 50k; all in L since ~600 |
-| 21557 | `... sweep universes/long_grid_nostarve.toml --threads 1` | `runs/long_grid_nostarve/` | 26k |
-| 30071 | `... sweep universes/long_death.toml --threads 6` | `runs/long_death/` | runs 0–5 done (50k); no-starve reps 6–7 at 16k |
-| 30073 | `... sweep universes/long_death_grid.toml --threads 2` | `runs/long_death_grid/` | run 0 done, run 1 at 23k |
+### Experiment 11 in short
 
-Stop all: `kill 21556 21557 30071 30073`. A sweep killed mid-run leaves no `final.bin` for unfinished runs; rerun the
-same command to redo them (finished runs are rewritten identically).
+- `[disease] target = "method"`: two cells that *copy the same way* die. The method is measured by running each cell alone, never read from its code.
+- **Outcome: a loophole, in 4 of 4 runs.** The first epoch kills 64–69% of occupied cells, then the world holds at about 1,540 live cells (55% of
+  normal). Then programs start writing every byte twice (`[{..>]`), which the rule reads as another method. Same copying, one extra write (17% dearer in a hand-made copy; in 3 of 4 runs the evolved
+  double-writing end also no longer stops after copying). First
+  over 10% at epochs 30,200 / 40,400 / 30,800 / 31,500. The world then holds at about 2,045.
+- Only one end of the program has the extra write and copies come out mirrored, so parent and child have different methods: 49% / 49%.
+- After the escape A is like random death at rate 0.49 (arm C). One epoch of random death (D) leaves no trace. When the disease stops (B), plain copying is back to 98-99% in the 3 runs that had the escape.
+- No extinction at any rate, no new way to copy, no parasites. Only immune, not better: plain copying wins again when the
+  disease stops (A_d −1.9 to −3.4, mostly minority disadvantage as in Experiment 10).
+- The loophole was found by a test before the screen and left in on purpose (the brief said not to patch the rule). It is pinned in `known_loopholes` in `src/method.rs`.
+- `hijacks` is unreliable when programs write bytes twice: the rule counts writes.
 
-Frozen binaries: `runs/bin/compute-67af814-98f3e24a` (all sweeps), `-fad11b7f` (first invade version),
-`-73235cb7` (current: control arm records exact counts per rank). Never run long jobs from `target/release`.
+### Experiment 10 in short
+
+- `[disease]`: two identical programs that meet both die, from epoch 30,000. The top program then changes constantly (164–178
+  times in 20,000 epochs, against 2–8) and holds about 2% of live cells. Killing the same number at random does not do this.
+- It gives disguises, not better code: same `[{.>]` loop, same copy cost, no consistent advantage over random two-instruction
+  disguises or over the plain pre-disease ancestor (ahead of the evolved winners in 3 of 4 runs). A_d with the disease off is
+  −0.45 to −0.84, but that is minority disadvantage in the old near-monoculture, not evidence of worse code.
+- When the disease stops, one program takes over again in 4 of 4 runs; in 3 it is the pre-disease dominant itself.
+- The law penalises being common by design, so its diversity is not evidence of open-ended evolution. `top_gid` changes depend on
+  the sampling interval when shares are this small; report reigns and shares with them.
+- Shortcut for laws that start late: continuing a snapshot with the law added to its stored config gave the same hashes as the
+  run from epoch 0 (arm A, 4 runs, 30,000–50,000). The engine does not offer this; a scratch script edited the file.
 
 ### Results (details and numbers in RESEARCH.md)
 
@@ -36,21 +52,24 @@ Frozen binaries: `runs/bin/compute-67af814-98f3e24a` (all sweeps), `-fad11b7f` (
    baseline yet). On the 128² grid starvation stops once dominants halt (8c ends as a neutral reaper).
 
 Tools added: metrics `collisions`, `mean_depth`, `abundant.csv`, `genotypes.txt`; law `[energy] patch/contrast`;
-commands `invade`, `profile`, `run --fork`; scripts `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
+law `[disease]`; commands `invade`, `profile`, `run --fork`, `--view genotype`; scripts `disease.py`, `disguise.py`, `method_disease.py`,
+`day4_clips.py`, `day5_clips.py`, `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
 
 ### Highest-value next experiments
 
-1. **Give selection a moving target** (the main gap: the only target is a cheap faithful self-copy, reached fast).
-   Simplest candidates, screened as in Exp 9a (3,000 epochs × 4 reps) before any long run:
+1. **Give selection a moving target that cannot be dodged with a label** (the main gap). Disease on exact programs fails (any
+   spare instruction is an escape), and so does disease on the steps between writes (one extra write is an escape). Next: match on *where
+   each byte ends up* (which source byte the partner's byte came from). `look` in `scripts/method_disease.py` computes it ("net copying"), and it
+   saw through every double-writer in arm A. Slow copiers and programs that only copy next to a live partner would still escape. Other candidates, screened as in Exp 9a (3,000 epochs × 4 reps) before any long run:
    - copy errors tied to replication instead of background mutation (needs a per-collision seeded RNG in the machine);
    - grid + death + starvation with invasion assays on the grid (8c is more diverse: effective genotypes 36–175);
    - the lowest death rate that still holds H (0.05–0.1 were mixed in 3,000 epochs), so starvation stays the main
      cause of death and frugality keeps being selected against free space.
 2. **Trace the frugal sweep** (`compute trace` on run 9 snapshot 500: `8009dc2e` vs `dfaef0ee` in pairs) to name the
    behaviour that saves energy in pairs but not solo.
-3. **Extend Exp 7** when long_death reps 6–7 finish: same A_d pairs, plus a later window
+3. **Extend Exp 7** (long_death reps 6–7 are done): same A_d pairs, plus a later window
    (presents 20k/40k) to check whether stasis gives A_d ≈ 0.
-4. Write the 8a/8c final numbers when those runs end; consider a shuffled neutral baseline for `activity.py`.
+4. Write the 8a/8c final numbers (those runs have finished); consider a shuffled neutral baseline for `activity.py`.
 
 ## Objective (from the user)
 
@@ -76,12 +95,13 @@ and quantitative results (in `RESEARCH.md`), and keep this file current.
 
 ## Engine facts that matter for this work
 
-- `cargo test --release`: 28 tests pass (19 unit + 6 determinism + 3 invade).
+- `cargo test --release`: 37 tests pass (23 unit + 10 determinism + 4 invade).
 - `src/universe.rs`, `step()`:
   - pairs collide and run in parallel (the result does not depend on the thread count);
   - energy is per slot: pooled per collision, split in proportion to what each cell brought, starvation at 0, then uniform
     `regen` for every slot (empty slots included);
-  - then mutate, decay and die, in that order.
+  - then mutate, decay and die, in that order;
+  - the disease law runs first, between pairing and collisions, with its own hash-based coin.
   - The dynamic state is memory + energy + rng, and that is all `hash()` covers. Lineage/depth are observation only.
 - `Universe::fork(salt)` (`rng = Rng::new(mix(rng.0 ^ mix(salt)))`) gives alternative futures; `compute run snap --fork S`.
 - **Lineage gotcha:** after takeover every live cell belongs to one founder lineage forever, because every detected flow,

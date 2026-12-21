@@ -21,7 +21,7 @@ cargo build --release
 ./target/release/compute video universes/bff_grid.toml --every 25   # timelapse MP4 (needs ffmpeg)
 ./target/release/compute ecology runs/x/snap_0006000.bin       # who beats whom among the commonest genotypes
 ./target/release/compute invade runs/x/snap_0010000.bin --from runs/x/snap_0002000.bin  # does the past invade the present?
-./target/release/compute profile runs/x/snap_*.bin --top 3     # copy cost and essential instructions over time
+./target/release/compute profile runs/x/snap_*.bin --top 3     # copy cost, essential instructions and copy method over time
 ./target/release/compute run runs/x/snap_0005000.bin --fork 1 --epochs 8000  # an alternative future from a snapshot
 cargo run --release --example seeded_replicator               # library example: a replicator takes over
 cargo test --release                                          # semantics + determinism checks
@@ -68,6 +68,7 @@ Checked against the earlier runs: in the seeded sweep it flags 8 runs with life 
 | Time | `[time]` | `epochs`, `max_steps` (budget of one collision) |
 | Energy | `[energy]` (optional) | `capacity`, `regen`: cells store energy, colliding cells pool it as their budget and split what is left. `starve = true`: a cell left with no energy dies (bytes reclaimed as zeros). `patch`, `contrast`: income on a checkerboard of `patch`-sized blocks, `regen × (1 ± contrast)`, same mean (grid coordinates; index blocks elsewhere) |
 | Death | `death_rate` | per-cell, per-epoch chance that the whole cell dies: its bytes are reclaimed as zeros and its lineage restarts |
+| Disease | `[disease]` (optional) | `rate`, `start`, `end`: when two non-empty cells are paired in epochs `start..end` and hold the same program, both die before the collision runs, with probability `rate`. `target = "method"` matches how they copy instead of what they look like: each cell is run alone against an empty partner for at most 1,500 steps, and its method is the commonest (step of the read head, step of the write head) between one byte its own pointer copies into the partner and the next; fewer than 32 such steps is no method, which never matches. A program that writes each byte twice counts as another method, a known loophole (`RESEARCH.md`, experiment 11). `target = "random"` ignores the programs (control). Its coin is a hash of seed, epoch and pair, so a run equals its disease-free twin until `start` |
 | Mutation | `mutation_rate` | per-byte, per-epoch replacement probability |
 | Decay | `decay_rate` | per-byte, per-epoch chance of falling back to zero (recycles substrate) |
 | Seed | `seed` | every random choice derives from it |
@@ -148,16 +149,16 @@ Each universe runs on one thread, and only `--threads` universes are in memory a
 ## Watching and filming
 
 **Live:** `compute watch <config | snapshot>` runs the universe and serves a viewer at `http://127.0.0.1:8000` (`--port` changes it).
-- Controls: pause/play (space), step one epoch (→), speed limit in epochs per second, and Bytes/Species view (V).
+- Controls: pause/play (space), step one epoch (→), speed limit in epochs per second, and Bytes/Species/Genotype view (V).
 - Frames are sent uncompressed. Small universes update smoothly, but a paper-size soup (2904×2896, 34 MB per frame) refreshes only a few times per second.
 - **Save snapshot** (S) writes `runs/<name>/watch/epoch_N.bin` plus a PNG. You can trace that snapshot, film it, or resume it.
 - The page pulls a frame only when it is ready to draw one, so the simulation runs flat out in between.
 - It listens on localhost only. To watch a universe running on a server, use `ssh -L 8000:127.0.0.1:8000 server`.
 
-**Video:** `compute video <config | snapshot> [--every K] [--fps 30] [--epochs N] [--view bytes|species] [--height 1080] [--crf 23] [--out file.mp4]`. It renders one frame every K epochs, stamps the epoch number in the corner, and pipes raw frames into `ffmpeg`. The output is H.264 High profile, `yuv420p`, with `faststart`, the widely playable settings; frame counts were checked with `ffprobe`.
+**Video:** `compute video <config | snapshot> [--every K] [--fps 30] [--epochs N] [--view bytes|species|genotype] [--height 1080] [--crf 23] [--out file.mp4]`. It renders one frame every K epochs, stamps the epoch number in the corner, and pipes raw frames into `ffmpeg`. The output is H.264 High profile, `yuv420p`, with `faststart`, the widely playable settings; frame counts were checked with `ffprobe`.
 - **Timelapse:** `--every` sets the speed. `--every 25 --fps 30` turns 7500 epochs into a 10-second clip. Without `--every`, the whole run is fitted into about 20 seconds.
 - **Size:** frames smaller than `--height` are scaled up by a whole number, so each byte stays a crisp square. Larger frames are averaged down. Random bytes barely compress: the 240×135 grid in bytes view takes about 8 MB per second of video at the default `--crf 23`. Raise `--crf` (28 halves it) or use `--view species` for smaller files.
-- **View:** big soups default to the species view, because individual bytes don't survive shrinking.
+- **View:** big soups default to the species view, because individual bytes don't survive shrinking. `--view genotype` gives every exact program its own flat colour (empty cells black, debris dark grey); use it to see whether one program dominates, which the species view hides because it averages instruction colours.
 - **Skip the boring part:** run up to the interesting epoch first, then film from the snapshot: `compute run cfg.toml --epochs 5000` writes `final.bin`, then run `compute video runs/cfg/final.bin --epochs 6500`.
 - **Film any past run:** histories are deterministic, so you can film any sweep or map run after the fact from its `config.toml`, for example `compute video runs/map_1/run_0024/config.toml --epochs 2000 --every 4`.
 
@@ -168,15 +169,16 @@ The simulation never renders. Front ends only read state:
 - `Universe::memory()`, `cell(i)`, `energy()`: zero-copy views.
 - `Universe::events()`: the last epoch's collisions, as `Interaction { a, b, exec: { steps, first_half, ip, h0, h1, halt }, changed: [bytes changed in a, in b], flow: [into a, into b] }`. `mutations()` and `decays()` give the byte offsets changed by those laws.
 - `Universe::lineage()`, `depth()`: per cell, the founding cell its content descends from and how many self-made copies deep it is (see the detector below).
-- `render::frame(&u, View::Bytes | View::Species)`: an RGB buffer. Each cell is a square block of its bytes. Colour shows the instruction, brightness shows activity (idle, collided, or rewritten), and dots mark the final instruction pointer (white), head0 (red) and head1 (cyan). `Species` gives each cell one colour: the mean colour of its instructions, with brightness set by instruction density. Related programs look alike, so colonies show up as lit patches on a dark pre-life background. The pointer dots are drawn only in `Bytes`.
-- `Universe::trace(a, b)`, or `compute trace snap.bin A B`: runs a collision of cells A and B on the current memory step by step (instruction pointer, heads, instruction), without changing the universe.
+- `render::frame(&u, View::Bytes | View::Species | View::Genotype)`: an RGB buffer. Each cell is a square block of its bytes. Colour shows the instruction, brightness shows activity (idle, collided, or rewritten), and dots mark the final instruction pointer (white), head0 (red) and head1 (cyan). `Species` gives each cell one colour: the mean colour of its instructions, with brightness set by instruction density. Related programs look alike, so colonies show up as lit patches on a dark pre-life background. The pointer dots are drawn only in `Bytes`.
+- `Universe::trace(a, b)`, or `compute trace snap.bin A B`: runs a collision of cells A and B on the current memory step by step (whose pointer, where it is, heads, instruction), without changing the universe.
 
 Files a run writes:
 
 | File | Contents |
 |---|---|
-| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful, collisions this epoch, mean replication depth of occupied cells (defined in `RESEARCH.md`) |
+| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful, collisions this epoch, mean replication depth of occupied cells, cells killed by the disease law, number of copy methods, share of occupied cells with the commonest method, share with none (defined in `RESEARCH.md`). Measuring methods runs every distinct cell once more per row: about 4% slower on one thread and 18% on ten for the paper-size soup with a row every 64 epochs |
 | `abundant.csv` | per metrics row: `epoch,gid,count` for every abundant genotype (genotype lifetimes, sweeps, evolutionary activity) |
+| `methods.csv` | per metrics row: `epoch,method,count,slow` for every copy method, as `read/write` steps (`+1/-1` reads forwards and writes backwards); `slow` counts cells with no method in 1,500 steps that show this one given the full `max_steps` |
 | `genotypes.txt` | `gid epoch |program|` the first time each genotype became abundant |
 | `events.bin` | per epoch: `EVN2`, epoch u64, #collisions u32, #mutations u32, #decays u32, then 32-byte collision records (with the detected flows), then u32 mutated and decayed offsets (all little-endian; layout in `Universe::write_events`) |
 | `frame_*.png` / `species_*.png`, `final.png` / `final_species.png` | rendered frames, both views |
@@ -194,4 +196,4 @@ High-order entropy is Shannon entropy minus compressed bits per byte, following 
 
 ## Layout
 
-`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `ecology.rs` (interaction assays), `invade.rs` (invasion assay and genotype profiles), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example, `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.
+`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `method.rs` (how a cell copies), `ecology.rs` (interaction assays), `invade.rs` (invasion assay and genotype profiles), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example, `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.

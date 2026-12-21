@@ -165,10 +165,8 @@ fn handle(mut s: TcpStream, sh: &Shared) -> std::io::Result<()> {
             if let Some(n) = param("rate").and_then(|v| v.parse().ok()) {
                 c.rate = n;
             }
-            match param("view") {
-                Some("bytes") => c.view = View::Bytes,
-                Some("species") => c.view = View::Species,
-                _ => {}
+            if let Some(v) = param("view").and_then(|v| v.parse::<View>().ok()) {
+                c.view = v;
             }
             c.save |= param("save").is_some();
             drop(c);

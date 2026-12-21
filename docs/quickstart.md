@@ -30,7 +30,7 @@ compute watch universes/bff_grid.toml      # open http://127.0.0.1:8000
 
 No program is seeded here. Random bytes collide on a 240×135 grid, and near epoch 5,200 a
 replicator appears in one corner and spreads over the grid. Space pauses, → steps one epoch,
-V switches between the bytes and species views, and S saves a snapshot.
+V cycles through the bytes, species and genotype views, and S saves a snapshot.
 
 To film it instead: `compute video universes/bff_grid.toml --every 25` (this is how
 `docs/demo.gif` was made).

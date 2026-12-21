@@ -1,4 +1,5 @@
 use compute::config::{self, Config};
+use compute::method;
 use compute::metrics::{self, CSV_HEADER, Stats};
 use compute::render::{self, View};
 use compute::universe::LIFE_DEPTH;
@@ -30,7 +31,7 @@ usage:
   compute ecology <snapshot.bin> [--top K] [--vs other_snapshot.bin]
       interaction assays among the K most common genotypes: who replicates alone, who overwrites
       whom, dominance cycles, parasites; --vs pits them against another snapshot's (time shift)
-  compute render <snapshot.bin> <out.png> [--species]
+  compute render <snapshot.bin> <out.png> [--view bytes|species|genotype]
   compute trace <snapshot.bin> <cell_a> <cell_b> [--max N]
       replay one collision step by step (instruction pointer and heads)
   compute invade <present.bin> --from <source.bin> [--top K] [--copies C] [--epochs E] [--reps R]
@@ -38,9 +39,10 @@ usage:
       invasion assay: put C copies of each of source's K commonest genotypes into forks of the present
       population, follow their lineage for E epochs against a paired control; fitness summary on stderr
   compute profile <snapshot.bin>... [--top K]
-      CSV of the K commonest genotypes: replicates alone (each order), its cost, essential instructions
+      CSV of the K commonest genotypes: replicates alone (each order), its cost, essential instructions,
+      how it copies (`method`: step of the read head / of the write head)
   compute video <config.toml | snapshot.bin> [--out FILE.mp4] [--epochs N] [--every K] [--fps F]
-                [--view bytes|species] [--height H] [--crf Q] [--threads N] [--set key=value]...
+                [--view bytes|species|genotype] [--height H] [--crf Q] [--threads N] [--set key=value]...
       film a universe: one frame every K epochs (a timelapse; default ~20 s of video), encoded to MP4 by ffmpeg
   compute watch <config.toml | snapshot.bin> [--port P] [--epochs N] [--out DIR] [--threads N] [--set key=value]...
       watch a universe live in the browser (pause, step, speed, view; S saves a snapshot)";
@@ -179,6 +181,8 @@ fn drive(mut u: Universe, out: &Path, target: u64, threads: usize, verbose: bool
     writeln!(abundant, "epoch,gid,count")?;
     let mut programs = BufWriter::new(File::create(out.join("genotypes.txt"))?);
     writeln!(programs, "# gid, epoch first abundant, |program| (0 = zero byte, space = other data)")?;
+    let mut methods = BufWriter::new(File::create(out.join("methods.csv"))?);
+    writeln!(methods, "epoch,method,count,slow")?;
     let mut observe = |u: &Universe| -> R<Stats> {
         let mut s = metrics::measure(u);
         for (g, cell) in novelty.observe(&mut s) {
@@ -187,8 +191,12 @@ fn drive(mut u: Universe, out: &Path, target: u64, threads: usize, verbose: bool
         for (g, n, _) in &s.abundant {
             writeln!(abundant, "{},{g:016x},{n}", s.epoch)?;
         }
+        for &(m, n, slow) in &s.methods {
+            writeln!(methods, "{},{},{n},{slow}", s.epoch, method::show(m))?;
+        }
         programs.flush()?;
         abundant.flush()?;
+        methods.flush()?;
         Ok(s)
     };
     let mut s = observe(&u)?;
@@ -431,7 +439,8 @@ fn load(path: &str) -> R<Universe> {
 }
 
 fn cmd_render(args: &[String]) -> R<()> {
-    let view = if args.iter().any(|a| a == "--species") { View::Species } else { View::Bytes };
+    let species = args.iter().any(|a| a == "--species"); // older spelling of --view species
+    let view = flag(args, "--view")?.unwrap_or(if species { View::Species } else { View::Bytes });
     save_frame(&load(&args[0])?, Path::new(&args[1]), view)
 }
 
@@ -497,8 +506,8 @@ fn cmd_trace(args: &[String]) -> R<()> {
     let (before, after, steps, e) = u.trace(a, b);
     let show = |t: &[u8]| t.iter().map(|&x| u.machine().glyph(x)).collect::<String>();
     println!("before |{}|", show(&before));
-    for (i, [ip, h0, h1, op]) in steps.iter().take(max).enumerate() {
-        println!("{i:>6}  ip {ip:>5}  h0 {h0:>5}  h1 {h1:>5}  {}", u.machine().glyph(*op as u8));
+    for (i, s) in steps.iter().take(max).enumerate() {
+        println!("{i:>6}  pointer {}  ip {:>5}  h0 {:>5}  h1 {:>5}  {}", s.thread, s.ip, s.h0, s.h1, u.machine().glyph(s.op));
     }
     if steps.len() > max {
         println!("   ... {} more steps", steps.len() - max);
@@ -506,15 +515,6 @@ fn cmd_trace(args: &[String]) -> R<()> {
     println!("after  |{}|", show(&after));
     println!("{e:?}");
     Ok(())
-}
-
-fn view_flag(args: &[String]) -> R<Option<View>> {
-    match flag::<String>(args, "--view")?.as_deref() {
-        None => Ok(None),
-        Some("bytes") => Ok(Some(View::Bytes)),
-        Some("species") => Ok(Some(View::Species)),
-        Some(v) => Err(format!("--view {v}: expected bytes or species").into()),
-    }
 }
 
 /// Film a universe: render a frame every `--every` epochs and pipe raw RGB into ffmpeg.
@@ -534,7 +534,7 @@ fn cmd_video(args: &[String]) -> R<()> {
     let threads = threads(args)?;
     let (w, h, _) = render::frame(&u, View::Bytes);
     // bytes are unreadable when a big soup is shrunk to video size; species colours survive it
-    let view = view_flag(args)?.unwrap_or(if h > 2 * height { View::Species } else { View::Bytes });
+    let view = flag(args, "--view")?.unwrap_or(if h > 2 * height { View::Species } else { View::Bytes });
     // integer upscale keeps every byte a crisp square; larger frames are averaged down
     let scale = match height / h {
         0 => format!("scale=-2:{height}:flags=area"),
@@ -626,15 +626,17 @@ fn cmd_invade(args: &[String]) -> R<()> {
 /// Solo profile of each snapshot's commonest genotypes, as CSV on stdout.
 fn cmd_profile(args: &[String]) -> R<()> {
     let k: usize = flag(args, "--top")?.unwrap_or(10);
-    println!("epoch,rank,count,ops,solo_first,solo_second,cost_first,cost_second,essential,program");
+    println!("epoch,rank,count,ops,solo_first,solo_second,cost_first,cost_second,essential,program,core,method");
     for path in args.iter().take_while(|a| !a.starts_with("--")) {
         let u = load(path)?;
         for (i, p) in compute::ecology::players(&u, k).iter().enumerate() {
             let f = compute::invade::profile(&u, &p.code);
             println!(
-                "{},{i},{},{},{},{},{},{},{},{}",
+                "{},{i},{},{},{},{},{},{},{},{},{},{}",
                 u.epoch(), p.count, f.ops, f.solo[0] as u8, f.solo[1] as u8, f.cost[0], f.cost[1],
-                f.essential.map_or(String::new(), |e| e.to_string()), csv_quote(&glyphs(&u, p.cell as usize))
+                f.essential.map_or(String::new(), |e| e.to_string()), csv_quote(&glyphs(&u, p.cell as usize)),
+                csv_quote(&f.core.iter().flatten().map(|&b| u.machine().glyph(b)).collect::<String>()),
+                method::of(u.machine(), &p.code).map_or(String::new(), method::show)
             );
         }
     }

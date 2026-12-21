@@ -18,6 +18,8 @@ epoch 300, `78acc97513f9bcc1`).
   which are free substrate, and its lineage restarts. The slot keeps its energy. This is the
   whole-cell death law the README's zero-copy section said was missing.
 - `[machine] schedule = "concurrent"`: covered under experiment 2.
+- `[disease]`: two identical programs that meet both die. Experiment 10. With `target = "method"`, two programs that
+  copy the same way. Experiment 11.
 - `[energy] starve = true`: a cell left with no energy after the collisions dies, and its bytes
   are reclaimed. Experiment 4.
 - The `zero` primitive (`tape[h0] = 0`) was already in the engine. Experiment 5 encodes it as `_`.
@@ -572,6 +574,237 @@ selective target is a cheap, faithful self-copy, which is quickly reached.
   contact (copies into any byte), plus selection on efficiency. Whether that sustains adaptation is tested by the
   50k-epoch runs and invasion matrices of experiments 7 and 8.
 
+## Experiment 10: a disease law (a moving target for selection)
+
+- **H10**: experiment 8b stalls because nothing stops one good copier from filling the world. If being common is
+  dangerous, the winner should keep changing. Rival reading, which this experiment tries to disprove: programs evolve
+  *disguises* (stray instructions that stop them matching), not better code.
+- **This law penalises being common by design.** More diversity and more turnover are what it does directly, so neither is
+  evidence of open-ended evolution. The question is whether the programs get better at anything.
+- **Law**: `[disease] rate, start, end, target`. After pairing and before execution, if both cells are non-empty and
+  `detect::same_program` matches them, both are reclaimed with probability `rate`, in epochs `start..end`.
+  `target = "random"` ignores the match (control). The coin is a hash of seed, epoch and pair, so a run is bit-identical to
+  its disease-free twin until `start`. Details that could matter:
+  - a killed pair still collides, as two empty cells (like any empty pair);
+  - two non-empty cells with no instructions at all also count as the same program;
+  - disease deaths have their own column, `disease_deaths`, and are not part of `deaths`.
+- **Configs**: the `long_death` law with starvation, the same 4 seeds, 50,000 epochs from epoch 0, start 30,000.
+  - none: `runs/long_death/run_0000`–`0003` (experiment 8b, reused);
+  - A: `universes/disease_same.toml`, rate 1.0;
+  - B: `universes/disease_same_end.toml`, as A, ending at 40,000;
+  - C: `universes/disease_random.toml`, random pairs at rate 0.00618, set from arm A's mean of 12.0 disease deaths per epoch
+    (realised: 12.0, over every 100th epoch).
+- **Commands**: `compute sweep` on each (binary `runs/bin/compute-4ae681d-187124ce`), then with
+  `runs/bin/compute-4ae681d-77a85e48` (same dynamics, newer `profile`): `scripts/disease.py BIN 30000 50000 RUN...`,
+  `scripts/motif.py '[{.>]' snap_*.bin`, `scripts/disguise.py BIN runs/disguise`. Clips: `scripts/day4_clips.py`.
+- **Checks**: state hashes equal the no-disease twin's at every row to 30,000 in all 12 runs, and B equals A to 40,000.
+  `bff_grid.toml` still gives `78acc97513f9bcc1` at epoch 300. Arm A to epoch 33,000 agrees with the earlier prototype: 24, 20,
+  27, 26 top changes against 27, 24, 20, 19; top share 3%; `[{.>]` in over 99%; copy cost 353–374 against 350–370.
+
+Epochs 30,000–50,000. Rows are runs 0 / 1 / 2 / 3. Programs = distinct programs among the top 5 of each 1,000-epoch snapshot.
+
+| | none | A: same | B: same, off at 40,000 | C: random |
+|---|---|---|---|---|
+| top_gid changes (rows every 100) | 2 / 8 / 8 / 8 | 164 / 168 / 178 / 168 | 91 / 106 / 132 / 102 | 2 / 21 / 0 / 22 |
+| distinct top programs | 2 / 6 / 2 / 4 | 78 / 118 / 124 / 126 | 45 / 70 / 79 / 78 | 2 / 7 / 1 / 4 |
+| longest reign (epochs) | 18,800 / 8,100 / 8,800 / 14,100 | 400 / 400 / 400 / 400 | 5,800 / 6,700 / 2,300 / 4,400 | 16,200 / 6,900 / 20,100 / 5,300 |
+| top program's share of live cells | 0.67 / 0.41 / 0.69 / 0.42 | 0.02 in all | 0.22 / 0.18 / 0.08 / 0.17 | 0.64 / 0.39 / 0.75 / 0.39 |
+| effective genotypes | 4 / 15 / 4 / 15 | 301 / 291 / 258 / 266 | 153 / 187 / 142 / 150 | 4 / 16 / 3 / 11 |
+| copy fidelity | 0.83 / 0.81 / 0.86 / 0.74 | 0.39 / 0.69 / 0.50 / 0.57 | 0.52 / 0.72 / 0.55 / 0.65 | 0.81 / 0.79 / 0.87 / 0.70 |
+| solo copy cost, median | 372 / 354 / 372 / 370 | 372 / 354 / 369 / 368 | 372 / 354 / 368 / 368 | 372 / 352 / 368 / 368 |
+| live cells with `[{.>]` (mean) | 99.9–100% | 99.9% | 99.9% | 99.9–100% |
+| programs with the loop in both arms | all | all (348) | all | all |
+| instructions per program | 15.1 / 18.7 / 14.8 / 17.3 | 16.9 / 20.3 / 18.0 / 19.1 | 16.6 / 19.8 / 17.2 / 19.0 | 14.8 / 19.4 / 15.0 / 17.0 |
+| disease deaths per epoch | 0 | 11.7 / 10.8 / 11.9 / 12.6 | 6.5 / 5.0 / 7.0 / 6.8 | 11.9 / 12.5 / 12.0 / 11.8 |
+
+**Results**
+- **The disease breaks dominance within about 100 epochs.** In run 2 the dominant falls from 73% of live cells to 16% in
+  28 epochs. Disease deaths drop from 1,052 in the first epoch to about 10 per epoch once programs are diverse, about 1% of
+  all deaths; total deaths per epoch do not change (877–886 in every arm), because fewer cells starve.
+- **Nobody really wins in arm A.** No program stays on top for more than 400 epochs, at about 2% of live cells. `top_gid` is
+  then mostly near-ties swapping places, and the count depends on how often you look: in epochs 30,000–33,000 it changes
+  1,274–1,426 times sampled every epoch, 20–27 times every 100 epochs and 6 times every 500 (without disease: 0, 34, 0, 0 every
+  epoch; 0, 2, 0, 0 every 100). The old dominant does not vanish either: it stays abundant (≥ 4 cells) in 65–177 of the next 200 rows.
+- **Killing at random does nothing like it (arm C).** With the same number of disease deaths, share, diversity, fidelity and
+  reigns match no disease. Runs 1 and 3 show more changes (21, 22 against 8, 8), but among 7 and 4 programs, not 118 and 126. The
+  turnover comes from the matching, not from the extra deaths. The rate is tiny, so this control does not test the shock
+  of the first epochs.
+- **The new programs are the same copy loop with different other instructions.**
+  - All 348 of arm A's leading programs carry `[{.>]` in both arms. Copy cost does not fall (medians 354–372, as without disease).
+  - `compute profile` now prints a `core`: what is left after turning every instruction the program can do without, alone,
+    into data. Every core in arm A is the same copy loop at both ends plus zero to a few instructions in the middle that make it
+    stop after one copy. 194 of 291 cores already existed among the top 20 at epoch 30,000.
+  - The other 97 are not new functions: they swap which middle instruction does the stopping (`-`, `,`, `+`, `>>`), at the same
+    cost. Most (70) come from run 3. No-disease runs also make new cores, but fewer (11 of 97).
+- **Attempts to disprove "disguises"** (`scripts/disguise.py`; 400 copies, 16 forks, lineage fitness w at t = 20):
+  - *Are evolved winners better than random disguises?* Arm A's winners at 50,000 and the pre-disease dominant with 2 random
+    instructions added were put into arm A at 40,000, disease on. Every invader enters at the same 400 copies, so this compares programs, not rarity.
+    Evolved minus random: −0.44, −0.16, +0.73, +0.43. No
+    consistent advantage. About two thirds of random two-instruction changes (165 of 240) leave the program working, so
+    disguises are easy to find. The plain, undisguised ancestor does at least as well: +0.42, +0.32, −0.62, +0.43, against −0.31,
+    −0.36, −0.35, +0.21 for the evolved winners (ahead in 3 of 4 runs).
+  - *Are they better copiers once the disease is gone?* Winners at 50,000 with and without a history of disease, each put into the
+    other's population, disease off: A_d = −0.73, −0.45, −0.84, −0.75, so no sign of better copiers. It is not evidence of worse ones
+    either: nearly all of it comes from new programs entering the old near-monoculture as a minority (−0.89, −0.61, −0.98, −0.72
+    against its own), while in the diverse population old and new score alike (old minus new −0.17, −0.17, −0.15, +0.03). A_d cancels
+    only a symmetric home advantage, and these two populations are very different (effective genotypes 4–15 against 260–300).
+  - *What happens when the disease stops (arm B)?* One program takes over again in 4 of 4 runs: it first holds a third of live
+    cells at epoch 42,300, 44,100, 48,200 and 44,800. In runs 0, 1 and 2 the top program at 50,000 is exactly the one that led at
+    30,000, before the disease (877, 1,068 and 1,022 cells). In run 3 it is a close relative with fewer instructions (14 against 16).
+- **Heredity pays for it**: copy fidelity falls from 0.74–0.86 to 0.39–0.69, since most encounters are now with foreign programs
+  (experiment 7's home advantage).
+
+**Conclusion.** H10 is supported only in its weakest form: the most common program keeps changing. The disguise hypothesis
+survived every attempt to disprove it. The law gives selection a moving target in *labels*, not in function: a program escapes by
+changing any instruction that does not matter, so nothing has to improve. This is not open-ended evolution.
+
+**Limits and failures**
+- `essential` in `compute profile` overcounts for these programs: it knocks an instruction out to a zero byte, and a zero byte ends
+  the copy loop by itself, so strays look essential (13 of 14). `core` knocks out to non-zero data instead.
+- `core` is a solo measure, greedy and order-dependent, and empty for programs that do not survive two generations alone (17 of 75 in
+  arm A run 0, 39 of 89 in run 1). Benefits that appear only against live partners would show in the invasion tests, not here.
+- The random-disguise test is noisy (the four runs disagree in sign) and rules out only a large, consistent advantage.
+- A and B are the same history until 40,000, so their 30,000–40,000 windows are not independent evidence.
+- A match on something the program cannot change freely, such as its core or its behaviour, would close the cheap escape. Experiment 11
+  tries how it copies.
+
+## Experiment 11: a disease that matches how programs copy
+
+- **H11**: experiment 10's disease was dodged by changing any instruction that does not matter. If the disease matches how a
+  program *copies*, that escape is closed, and programs must find a new way to copy, live on thinly, or die out.
+- **Law**: `[disease] target = "method"`. A cell's method is measured, never read from its code (`src/method.rs`). The cell is run
+  alone, first, against an empty partner on the universe's own machine, for at most 1,500 steps. Of the bytes its *own* pointer
+  copies into the partner, take each one and the next, and record (step of the read head, step of the write head), the short way
+  round the tape. The commonest pair is the method. Fewer than 32 such pairs is no method, and no method never matches. Two
+  non-empty cells with the same method that meet both die, with probability `rate`, before they collide.
+  Choices the rule left open: the 1,500 steps cover both pointers, like any budget; the 32 counts all recorded pairs, not only
+  the commonest; a tie goes to the smallest pair.
+- **Instrument**: `trace` now records whose pointer ran each step and what it copied, so the two pointers are separated at the
+  source. New columns `methods`, `top_method_share`, `no_method_share`; new file `methods.csv` (every method, every row, with
+  `slow`: cells too slow for the 1,500 steps that show the method at the full budget); new `method` column in `compute profile`.
+- **Configs**: 4 `long_death` seeds, disease from 30,000, to 50,000.
+  - none: `runs/long_death/run_0000`-`0003`, replayed from 30,000 for the new columns (same hashes at every row);
+  - A: `universes/disease_method.toml`, rate 1.0;
+  - B: as A, ending at 40,000;
+  - C: random pairs at rate 0.4931, matched to A's mean disease deaths over 31,000-50,000 (A 505.9 per epoch, C realised 508.8, both over every 100th epoch);
+  - D: random pairs for one epoch only, rates 0.981 / 0.960 / 0.976 / 0.980, matched to A's first epoch (realised 1,900 / 1,768 /
+    1,872 / 1,970 deaths against 1,886 / 1,756 / 1,886 / 1,976).
+- **Commands**: `scripts/method_disease.py runs/bin/compute-4ae681d-ec0704e1` with `gate1`, `screen`, `arms`, `report`, `assay`, and (through
+  `uv run --with pillow --with numpy python`) `check`, `parasites`. Clips: `uv run scripts/day5_clips.py` with the same binary.
+  Runs continue the 30,000 snapshots with the law added to their stored config. One run from epoch 0 (run 0, to 30,500) gave the same
+  hashes as its continued twin.
+
+**Checks before any long run (gate 1)**: all match the Python prototype.
+
+| run | `long_death` at 30,000: share with `+1/-1` | `disease_same` at 50,000: share with `+1/-1` | distinct programs, 30,000 / 50,000 | killed in the first epoch at rate 1.0 |
+|---|---|---|---|---|
+| 0 | 99.1% | 99.1% | 70 / 432 | 1,886 of 2,808 = 67.2% |
+| 1 | 97.9% | 98.7% | 125 / 346 | 1,756 of 2,754 = 63.8% |
+| 2 | 98.8% | 98.9% | 48 / 743 | 1,886 of 2,805 = 67.2% |
+| 3 | 98.9% | 97.8% | 59 / 787 | 1,976 of 2,877 = 68.7% |
+
+- A second implementation (the Python machine in `scripts/day4_clips.py`) gives the same census, cell count for cell count, on two snapshots.
+- Tests: junk, respacing, reordering, unrolling and swapped heads keep the method; a hand-written program that copies forwards gets `+1/+1`; same
+  results on 1 and 8 threads and across a snapshot; three older configs, `bff_grid.toml` (`78acc97513f9bcc1`) and `disease_same` run 2 keep their hashes.
+- Cost: 26.5 to 31.7 ms per epoch, about 20% slower (methods cached by cell bytes; one timing, 4 runs side by side).
+- **A loophole was found here, before the screen, and left in.** Writing every byte twice (`[{..>]`) makes the commonest pair (0, 0): the
+  heads did not move between the two writes. It wins narrowly: the pairs alternate between (0, 0) and (+1, -1), and in 91% of the double-writers sampled at 50,000 the
+  margin is 1 to 3 pairs out of well over 100. One extra `.` is also a junk instruction, so "junk keeps the method" is not true of every
+  junk instruction. Copying too slowly for the cap is a second one. Both are pinned in the test `known_loopholes`.
+
+**Screen (gate 2)**: 3,000 epochs. Survival (live cells in every row of the last 500 epochs) was defined before the screen ran. Nobody died out at any rate, so
+the full runs use 1.0. Live cells and shares are means over the last 1,000 epochs, runs 0 / 1 / 2 / 3.
+
+| rate | survived | live cells | disease deaths per epoch | share `+1/-1` (%) | share `+0/+0` (%) |
+|---|---|---|---|---|---|
+| 1.0 | 4 of 4 | 2,051 / 1,525 / 2,047 / 2,039 | 508 / 561 / 492 / 502 | 49 / 95 / 49 / 49 | 49 / 0 / 49 / 48 |
+| 0.5 | 4 of 4 | 2,458 / 2,434 / 2,433 / 2,453 | 362 / 356 / 346 / 360 | 50 / 49 / 50 / 49 | 49 / 49 / 47 / 49 |
+| 0.25 | 4 of 4 | 2,705 / 2,658 / 2,687 / 2,717 | 226 / 203 / 216 / 219 | 50 / 48 / 51 / 50 | 49 / 47 / 47 / 49 |
+| 0.1 | 4 of 4 | 2,817 / 2,795 / 2,775 / 2,811 | 96 / 96 / 181 / 95 | 51 / 52 / 99 / 51 | 48 / 47 / 0 / 47 |
+
+**Full runs**, epochs 31,000-50,000 (B: 40,000-50,000). Rows are runs 0 / 1 / 2 / 3.
+
+| | none | A: same method | B: A, off at 40,000 | C: random pairs | D: random, one epoch |
+|---|---|---|---|---|---|
+| survived | 4 of 4 | 4 of 4 | 4 of 4 | 4 of 4 | 4 of 4 |
+| live cells | 2,810 / 2,797 / 2,810 / 2,808 | 2,049 / 1,792 / 2,041 / 2,031 | 2,796 / 2,788 / 2,794 / 2,805 | 2,024 / 2,012 / 2,022 / 2,021 | 2,808 / 2,796 / 2,810 / 2,807 |
+| disease deaths per epoch | 0 | 499 / 528 / 496 / 501 | 0 | 511 / 507 / 511 / 507 | 0 |
+| share `+1/-1` (%) | 99 / 99 / 99 / 99 | 49 / 71 / 49 / 50 | 91 / 99 / 97 / 98 | 98 / 97 / 98 / 97 | 99 / 99 / 99 / 99 |
+| share `+0/+0` (%) | 0 | 49 / 25 / 48 / 47 | 8 / 0 / 2 / 1 | 0 | 0 |
+| `+0/+0` over 10% from epoch | never | 30,200 / 40,400 / 30,800 / 31,500, to the end | see below | never | never |
+| no method (%) | 0.9 / 1.2 / 0.9 / 1.0 | 2.7 / 3.8 / 3.0 / 3.1 | 0.9 / 1.1 / 1.1 / 1.0 | 2.4 / 2.7 / 2.4 / 2.7 | 0.9 / 1.2 / 0.9 / 1.0 |
+| effective genotypes | 4 / 15 / 4 / 16 | 27 / 12 / 10 / 10 | 4 / 3 / 7 / 4 | 13 / 60 / 12 / 29 | 6 / 16 / 4 / 34 |
+| copy fidelity | 0.84 / 0.81 / 0.86 / 0.74 | 0.90 / 0.96 / 0.94 / 0.94 | 0.85 / 0.85 / 0.79 / 0.84 | 0.87 / 0.82 / 0.88 / 0.87 | 0.77 / 0.81 / 0.82 / 0.62 |
+| working programs that stop after copying (%) | 87 / 93 / 86 / 96 | 46 / 29 / 38 / 34 | 97 / 86 / 84 / 95 | 61 / 46 / 48 / 66 | 94 / 100 / 84 / 100 |
+
+**Outcome: 5, the loophole, in 4 of 4 runs.** Before finding it, run 1 spent 10,400 epochs in outcome 2 (thin survival with the same method). Nobody died
+out, nobody found a new way to copy, and there are no parasites.
+
+**Results**
+- **The crash takes one epoch, then the world holds.** In run 2 live cells go 2,791, 1,428, 1,511. While everyone still copies the same way, the world sits at
+  1,535-1,552 live cells (55% of normal) and about 560 die of disease every epoch. Copying into the emptied cells makes up for it.
+- **The escape is one extra write.** `[{.>]` becomes `[{..>]`: each byte is written twice in the same place. The measured method turns from `+1/-1` to `+0/+0`.
+  In run 2 it goes from 5 cells to 985, 47% of the occupied cells, in 40 epochs (30,690 to 30,730). Live cells then rise to about 2,045 (73% of normal) and stay there.
+- **Only one end of the program has the extra write.** Copies come out mirrored (as in every `+1/-1` copier here), so a parent that leads with the
+  double-writing end has a child that leads with the plain end: 99% of the exact copies that double-writers made in the sample (1,568) were `+1/-1`. So both methods
+  belong to the same programs, at 49% each, and an exact copy almost never matches its parent.
+- **A after the escape is random death at half strength.** Two equal halves mean about half of all meetings are fatal, and arm C at rate 0.49 has nearly the same world: 2,012-2,024
+  live cells against 2,041-2,049. While everyone shares one method, A is simply heavier random death (1,535-1,552 live).
+- **The crash itself does nothing lasting (D).** The world is back over 2,300 live cells in 3 epochs and to normal by 30,100, with no new method.
+- **When the disease stops (B)** the world refills (over 2,750 live cells within 200 epochs) and in all 3 runs that had the escape by 40,000, plain copying is back to 98-99% by 50,000. Double-writers are below 30 cells for good after 1,100 epochs in run 2 and 600 in run 3. In run 0
+  they come and go (up to 603 cells after 42,000), and are down to 17 cells only at the end. Run 1 says nothing about this: it had not found the escape by 40,000.
+
+**Attempts to disprove "they evolved a new way to copy"**
+- *Where do the bytes end up?* In 4,000 cells sampled from arm A, all 1,591 cells with method `+0/+0` leave exactly the copy a `+1/-1` copier leaves, and half of
+  their writes repeat the one before. `compute trace runs/method/A/run_0002/snap_0040000.bin 15 0` shows it step by step: same motion, every `.` twice. So this fails as outcome 3,
+  although it passes the other two tests for it (over 10% for 9,600-19,800 epochs, and a trace that really copies).
+- *Is it hard to find?* 14 of 16 screen runs found it within 3,000 epochs.
+- *Better copier, or only immune?* Only immune.
+  - The pre-disease dominant with one `.` added by hand, 40 copies put into the crashed world of epoch 30,100, disease on: w at t = 20 is +2.44, +3.27, +2.75, +0.14 (unchanged program: +0.11, -0.09, +0.11,
+    -0.13). With `.` doubled at both ends: +2.58, +2.89, +2.59, +1.04. It is weak in run 3, whose middle instructions do not fit the extra write.
+  - The same invasion with the disease off: -0.25, -0.03, +0.24, -2.41 against +0.40, +0.81, -0.44, -0.09 unchanged. Worse in 3 of 4 runs.
+  - The hand-made form costs more: 434 steps per copy against 372 (17%) in run 0, and 62 more in every run. The evolved ones are often dearer still: in runs 1, 2 and 3
+    the double-writing end almost never stops after its copy and runs to the end of the budget (0-2% of cells in the top-20 programs stop), while in runs 2 and 3 the plain end of the same programs
+    stops at about 366 steps (93%). In run 0, 70% of double-writing cells stop, at 434.
+  - Winners at 50,000 with and without a history of disease, each put into the other's population, disease off: A_d = -2.47, -3.35, -2.01, -1.93. As in
+    experiment 10, most of this is new programs entering an old near-monoculture as a minority (-2.17, -2.66, -1.49, -0.85), so its size means little. Cleaner evidence is arm B, where plain
+    copying wins back all 3 worlds that had the escape.
+
+**Parasites (outcome 4)**: none. Programs with no method never persist: of 23 such programs with at least 4 cells in the 1,000-epoch snapshots of arm A, 1 was
+there 1,000 epochs earlier (9 of 36 without disease). `hijacks` do rise, to 0.6-4.6% of copies from under 0.2%, but that is the double write fooling the attribution rule. When the two kinds meet, the
+double-writer makes twice the writes, so copies of its partner are credited to it. In the sampled epochs the copied program could copy alone every time.
+
+**Limits and failures**
+- The rule measures pairs of *writes*, not where bytes end up. That is the hole. It was known before the screen and not patched, so these runs do not answer H11: they never forced a new way to copy.
+- No other method ever held more than 5 cells in arm A, and no slow copiers appeared (at most 1 cell). The second loophole was never used.
+- What thin survival leads to is seen in one run, for 10,400 epochs. It might have lasted, or any other escape might have come.
+- All four runs start from close relatives of one copy loop, and share their first 30,000 epochs with experiments 8b and 10.
+- Frugality suffers in thin worlds: working programs that stop after copying fall from 86-96% to 29-46% in A, but also to 46-66% in C. Much of it
+  comes from the extra deaths, not from the matching. Why double-writing fades when the disease stops (its cost, not stopping, or both) was not separated.
+- C is matched on A's average, which mixes run 1's two phases. Its rate is one number for all runs.
+
+**In plain English, for a 45-second video**
+
+Day 4's disease killed identical programs, and they dodged it with disguises. So this disease ignores looks. It tests how a program copies itself, and kills two that meet if they copy the same way. Nearly all of them did.
+Two thirds of the world died in a single step of time. But it did not go extinct. The survivors lived on at about half their old numbers, until one found a trick: write every byte twice. It is the same way of copying with a
+stutter, but my test called it a different one. Better still, only one end of the program stutters, and every copy comes out mirrored. So a parent stutters, its child does not, its grandchild does, and a program
+almost never matches its own child. All four worlds found that trick. Switch the disease off and it fades. They did not find a better way to copy. They found the hole in my test.
+
+The 3 strongest numbers:
+1. 64-69% of occupied cells died in the first epoch, in all 4 runs.
+2. From 5 cells to nearly half the world (985 cells, 47%) in 40 epochs, in run 2.
+3. 4 of 4 runs found the same trick, and then split evenly: 49% stutter, 49% do not.
+
+Don't say on camera:
+- "They evolved a new way to copy." They did not. The bytes land in the same places in the same order.
+- "They got smarter / better / fitter." With the disease off, plain copying took the world back in all 3 runs that had the trick.
+- "The disease can't be dodged." It was, by a hole in the rule that I knew about before the runs.
+- "They evolved sexes", "male and female", "they learned to avoid their family". Any two cells can meet, and nobody avoids anyone.
+- "They almost went extinct." No run at any rate came close: the lowest count was 1,402 living programs.
+- "Parasites appeared." None did.
+- "The trick disappears the moment the disease stops." It faded within about 1,000 epochs in 2 runs, and lingered almost to the end in another.
+- "It happened right away." In one run it took 10,400 epochs.
+
 ## Synthesis
 
 **Why dominant replicators converge (supported).** Under BFF's sequential schedule only the
@@ -599,6 +832,8 @@ not this neutrality.
 | + `zero` primitive (predation) | yes | yes | possible | predation never evolved in 10,000 epochs |
 | energy + starvation | either | 0.83 into empty cells, 0.29 into occupied (run 6) | yes | cheaper copying (5–25×) and loop unrolling: **the only directional adaptation seen** |
 | + background death 0.2 (exp. 8b, 9a) | yes | yes (0.69–0.83 for 50,000 epochs) | yes | selection on cost kept; streamlining, then stasis; no replicated directional adaptation (exp. 7) |
+| + disease: identical pairs die (exp. 10) | yes | partly (0.39–0.69) | yes | no program above ~4% after the first few hundred epochs; constant turnover of disguises around one unchanged copy loop; the old winner returns when it stops |
+| + disease: programs that copy the same way die (exp. 11) | yes | yes (0.90–0.96) | yes | a quarter fewer live cells; one extra write per byte passes as a new method in 4 of 4 runs (loophole); it fades when the disease stops |
 
 **Discoveries**
 1. **The first-mover asymmetry** of sequential execution explains neutral convergence.

@@ -1,11 +1,13 @@
 //! A universe: memory + laws + clock. Stepping is a pure function of (state, config), so any
 //! thread count gives the same history and a snapshot replays bit-for-bit.
 
-use crate::config::{Config, Init, Output};
+use crate::config::{Config, Init, Output, Target};
 use crate::detect::{self, Flow};
-use crate::machine::{self, Exec, Machine};
+use crate::machine::{self, Exec, Machine, Step};
+use crate::method::{self, Method};
 use crate::rng::{self, Rng, mix};
 use crate::space::Topology;
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::sync::Mutex;
 
@@ -63,11 +65,15 @@ pub struct Universe {
     deepest_birth: u16,
     births: u32,
     deaths: u32,
+    diseased: Vec<(u32, u32)>,
+    /// Methods already measured, by cell content: a cache, not state (a method depends on nothing else).
+    methods: HashMap<Box<[u8]>, Option<Method>>,
 }
 
 const SNAP_MAGIC: &[u8; 8] = b"CUSNAP02";
 const SNAP_MAGIC_V1: &[u8; 8] = b"CUSNAP01";
 const SPACE_SALT: u64 = 0x5BACE;
+const DISEASE_SALT: u64 = 0xD15EA5E;
 
 impl Universe {
     pub fn new(cfg: Config) -> Result<Self, String> {
@@ -123,6 +129,8 @@ impl Universe {
             deepest_birth: 0,
             births: 0,
             deaths: 0,
+            diseased: Vec::new(),
+            methods: HashMap::new(),
         })
     }
 
@@ -186,11 +194,16 @@ impl Universe {
     pub fn deaths(&self) -> u32 {
         self.deaths
     }
+    /// Pairs killed by the disease law in the last epoch (both cells; not counted in `deaths`).
+    pub fn diseased(&self) -> &[(u32, u32)] {
+        &self.diseased
+    }
 
-    /// Advance one epoch: collide, execute (in parallel), write back, recharge, mutate.
+    /// Advance one epoch: pair, infect, collide, execute (in parallel), write back, recharge, mutate.
     pub fn step(&mut self, threads: usize) {
         let l = self.cfg.matter.cell_len as usize;
         self.space.pair(&mut self.rng, &mut self.perm, &mut self.taken, &mut self.pairs);
+        self.infect(threads);
         let np = self.pairs.len();
         self.tapes.resize(np * 2 * l, 0);
         self.events.resize(np, Interaction::default());
@@ -224,7 +237,7 @@ impl Universe {
                 self.energy[b] = (left - na) as u32;
             }
         }
-        self.deaths = 0;
+        self.deaths = 0; // after `infect`: disease deaths are counted apart, in `diseased`
         if let Some(en) = self.cfg.energy {
             if en.starve {
                 self.starve();
@@ -243,6 +256,83 @@ impl Universe {
         self.decay();
         self.die();
         self.epoch += 1;
+    }
+
+    /// Disease law: kill matching pairs before they run. The coin is a hash of (seed, epoch, pair),
+    /// not the main RNG, so a history equals its disease-free twin's until `start`. Dead pairs still
+    /// collide, as any two empty slots do.
+    fn infect(&mut self, threads: usize) {
+        self.diseased.clear();
+        let Some(d) = self.cfg.disease else { return };
+        if self.epoch < d.start || d.end.is_some_and(|e| self.epoch >= e) {
+            return;
+        }
+        if d.target == Target::Method {
+            self.measure_methods(threads);
+        }
+        let class = detect::classes(&*self.machine);
+        let key = mix(self.cfg.seed ^ DISEASE_SALT) ^ self.epoch;
+        for &(a, b) in &self.pairs {
+            let (ca, cb) = (self.cell(a as usize), self.cell(b as usize));
+            let hit = full(ca)
+                && full(cb)
+                && match d.target {
+                    Target::Same => detect::same_program(&class, ca, cb),
+                    Target::Random => true,
+                    Target::Method => self.methods[ca].is_some() && self.methods[ca] == self.methods[cb],
+                };
+            if hit && Rng::new(mix(key) ^ ((a as u64) << 32 | b as u64)).unit() < d.rate {
+                self.diseased.push((a, b));
+            }
+        }
+        for i in 0..self.diseased.len() {
+            let (a, b) = self.diseased[i];
+            self.reclaim(a as usize);
+            self.reclaim(b as usize);
+        }
+    }
+
+    /// Measure the method of every cell about to meet a non-empty partner, unless already cached.
+    fn measure_methods(&mut self, threads: usize) {
+        const BLOCK: usize = 16;
+        let l = self.cfg.matter.cell_len as usize;
+        let (mem, m, methods) = (&self.mem, &*self.machine, &mut self.methods);
+        if methods.len() > mem.len() / l * 8 {
+            methods.clear();
+        }
+        let mut todo = Vec::new();
+        for &(a, b) in &self.pairs {
+            let pair = [a, b].map(|i| &mem[i as usize * l..][..l]);
+            if pair.iter().all(|c| full(c)) {
+                for c in pair {
+                    if !methods.contains_key(c) {
+                        methods.insert(c.into(), None);
+                        todo.push(c);
+                    }
+                }
+            }
+        }
+        let mut found = vec![None; todo.len()];
+        let jobs = Mutex::new(todo.chunks(BLOCK).zip(found.chunks_mut(BLOCK)));
+        let work = || {
+            loop {
+                let Some((cells, out)) = jobs.lock().unwrap().next() else { break };
+                cells.iter().zip(out).for_each(|(c, o)| *o = method::of(m, c));
+            }
+        };
+        std::thread::scope(|s| {
+            (1..threads).for_each(|_| drop(s.spawn(work)));
+            work();
+        });
+        for (c, r) in todo.into_iter().zip(found) {
+            *methods.get_mut(c).unwrap() = r;
+        }
+    }
+
+    /// How cell `i` copies (see [`method`]).
+    pub fn method(&self, i: usize) -> Option<Method> {
+        let c = self.cell(i);
+        self.methods.get(c).copied().unwrap_or_else(|| method::of(&*self.machine, c))
     }
 
     /// Decay law: bytes fall back to zero (free substrate) at `decay_rate` per byte per epoch.
@@ -304,8 +394,8 @@ impl Universe {
     }
 
     /// Re-run the collision of cells `a` and `b` on current memory with a step trace, without
-    /// changing the universe. Returns (tape before, tape after, `[ip, h0, h1, op]` per step, outcome).
-    pub fn trace(&self, a: usize, b: usize) -> (Vec<u8>, Vec<u8>, Vec<[u16; 4]>, Exec) {
+    /// changing the universe. Returns (tape before, tape after, steps, outcome).
+    pub fn trace(&self, a: usize, b: usize) -> (Vec<u8>, Vec<u8>, Vec<Step>, Exec) {
         let before = [self.cell(a), self.cell(b)].concat();
         let mut after = before.clone();
         let mut steps = Vec::new();
@@ -500,6 +590,11 @@ fn sample(rng: &mut Rng, p: f64, n: usize, mut f: impl FnMut(&mut Rng, usize)) {
         f(rng, i);
         i += 1;
     }
+}
+
+/// Does a cell hold anything (a non-zero byte)?
+fn full(c: &[u8]) -> bool {
+    c.iter().any(|&x| x != 0)
 }
 
 fn diff(old: &[u8], new: &[u8]) -> u16 {

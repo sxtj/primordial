@@ -22,6 +22,7 @@ fn snapshot() -> Vec<u8> {
         machine: bff(),
         time: Time { epochs: 100, max_steps: 1 << 13 },
         energy: None,
+        disease: None,
         programs: vec![Program { code: Symbols::Bytes(replicator()), count: 16 }],
         output: Output::default(),
     };
@@ -73,4 +74,21 @@ fn palindrome_profile() {
     assert_eq!(p.solo, [true, false]);
     assert_eq!(p.ops, 16);
     assert!(p.essential.is_some_and(|e| e > 0), "{p:?}");
+}
+
+/// Stray instructions drop out of the core; the copy loops at both ends stay.
+#[test]
+fn core_drops_stray_instructions() {
+    let mut u = Universe::load(&mut snapshot().as_slice()).unwrap();
+    let mut c = u.config().clone();
+    let compute::machine::MachineCfg::Head(h) = &mut c.machine;
+    h.schedule = compute::machine::Schedule::Concurrent;
+    u = Universe::new(c).unwrap();
+    // the dominant of runs/long_death run 2 at epoch 30,000, with and without a stray `,`
+    let ops = |p: &[u8]| -> String { p.iter().filter(|&&b| u.machine().class(b) != 0).map(|&b| b as char).collect() };
+    let core = |p: &str| ops(&invade::profile(&u, format!("{p:64}").as_bytes()).core.expect("copies itself"));
+    let plain = core("  [{.>]                 >     -     - >                 ]>.{[");
+    let stray = core("  [{.>]            ,    >     -     - >                 ]>.{[");
+    assert!(plain.starts_with("[{.>]") && plain.ends_with("]>.{["), "{plain}");
+    assert!(!stray.contains(','), "{stray}");
 }

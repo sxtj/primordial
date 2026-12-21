@@ -1,0 +1,46 @@
+# Experiment 10 arm C (RESEARCH.md): the control. Same law and start as arm A, but any two non-empty cells that meet die
+# with a probability set so that the mean deaths per epoch over 30,000-50,000 match arm A (12.0 = 2 x 973.6 pairs x rate).
+seed = 2026
+mutation_rate = 0.00024
+death_rate = 0.2
+
+[space]
+kind = "well_mixed"
+
+[matter]
+cells = 4096
+cell_len = 64
+
+[machine]
+kind = "head"
+ops = { h0_dec = "<", h0_inc = ">", h1_dec = "{", h1_inc = "}", dec = "-", inc = "+", copy_01 = ".", copy_10 = ",", loop_start = "[", loop_end = "]" }
+schedule = "concurrent"
+
+[time]
+epochs = 50000
+max_steps = 8192
+
+[energy]
+capacity = 16384
+regen = 2048
+starve = true
+
+[[program]]
+code = "[[{.>]-]                                        ]-]>.{[["
+count = 8
+
+[[program]]
+code = [58, 183, 60, 248, 44, 68, 44, 60, 62, 112, 90, 243, 125, 91, 243, 243, 61, 41, 243, 243, 56, 243, 243, 123, 243, 243, 243, 243, 182, 251, 46, 62, 221, 72, 27, 69, 118, 93, 74, 93, 118, 69, 27, 72, 221, 62, 46, 251, 243, 243, 243, 243, 243, 123, 243, 243, 56, 243, 243, 41, 61, 243, 243, 91]
+count = 8
+
+[output]
+metrics_every = 100
+snapshot_every = 1000
+
+[disease]
+rate = 0.00618
+target = "random"
+start = 30000
+
+[sweep]
+replicates = 4

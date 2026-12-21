@@ -13,6 +13,7 @@
 use crate::detect;
 use crate::ecology::{Player, players};
 use crate::machine::Exec;
+use crate::metrics;
 use crate::universe::Universe;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -116,7 +117,7 @@ fn invasion(mut u: Universe, rep: usize, arm: Option<(usize, &Player)>, inv: &[P
     let class = detect::classes(u.machine());
     u.fork(rep as u64);
     // chosen from the forked rng before any arm-specific change: the same cells in every arm
-    let mut cells = live(&u, &class);
+    let mut cells = live(&u);
     u.rng_mut().shuffle(&mut cells);
     cells.truncate(c);
     for &i in &cells {
@@ -140,7 +141,7 @@ fn invasion(mut u: Universe, rep: usize, arm: Option<(usize, &Player)>, inv: &[P
                 copies: cells.len(),
                 marked: u.lineage().iter().filter(|&&l| l == MARK).count(),
                 exact: {
-                    let alive = live(&u, &class);
+                    let alive = live(&u);
                     let n = |p: &Player| alive.iter().filter(|&&i| detect::same_program(&class, u.cell(i), &p.code)).count();
                     arm.map_or_else(|| inv.iter().map(n).collect(), |(_, p)| vec![n(p)])
                 },
@@ -154,18 +155,8 @@ fn invasion(mut u: Universe, rep: usize, arm: Option<(usize, &Player)>, inv: &[P
 }
 
 /// Indices of live cells: the cells `metrics::genotypes` counts.
-/// shortcut: copies the live test of metrics::genotypes (which exposes no per-cell indices); keep
-/// the two in sync, or expose the indices from metrics if that test changes.
-fn live(u: &Universe, class: &[u8; 256]) -> Vec<usize> {
-    let (l, p) = (u.cell(0).len() as f64, class.iter().filter(|&&c| c != 0).count() as f64 / 256.0);
-    let dense = (l * p + 4.0 * (l * p * (1.0 - p)).sqrt()).ceil() as usize;
-    (0..u.cells())
-        .filter(|&i| {
-            let c = u.cell(i);
-            c.iter().any(|&b| b != 0)
-                && (c.iter().filter(|&&b| class[b as usize] != 0).count() >= dense || detect::signature(class, c).len() >= 3)
-        })
-        .collect()
+fn live(u: &Universe) -> Vec<usize> {
+    metrics::genotype_ids(u).iter().enumerate().filter_map(|(i, g)| g.map(|_| i)).collect()
 }
 
 /// Per invader rank: mean over reps of the paired log fitness
@@ -214,7 +205,14 @@ pub struct Profile {
     pub cost: [u32; 2],
     /// Instructions whose knockout (byte set to 0) destroys self-copying in both orders; `None`
     /// if the original cannot self-copy.
+    /// shortcut: a zeroed byte also ends any copy loop that runs until it reads a zero, so this
+    /// counts strays as essential in such programs; use `core` there.
     pub essential: Option<usize>,
+    /// The program with its zero bytes filled in and every instruction it can do without turned into data: greedily, left to
+    /// right, while it and its mirror image (its offspring, when it copies backwards) still copy
+    /// themselves in both orders at no more than 1.1x the original cost. Solo behaviour only.
+    /// `None` if the original does not do that.
+    pub core: Option<Vec<u8>>,
 }
 
 pub fn profile(u: &Universe, code: &[u8]) -> Profile {
@@ -239,5 +237,23 @@ pub fn profile(u: &Universe, code: &[u8]) -> Profile {
             })
             .count()
     });
-    Profile { ops: ops.len(), solo: [f.0, s.0], cost: [f.1.steps, s.1.steps], essential }
+    // data that is not zero: it changes what the program does, not where its copy loop ends
+    let filler = (1..=255u8).find(|&b| class[b as usize] == 0);
+    let filled: Vec<u8> = code.iter().map(|&b| if b == 0 { filler.unwrap_or(0) } else { b }).collect();
+    let limit = alone(&filled).iter().map(|r| r.1.steps as u64).max().unwrap_or(0) * 11 / 10;
+    let works = |x: &[u8]| {
+        let mirror: Vec<u8> = x.iter().rev().copied().collect();
+        [x, &mirror].iter().all(|x| alone(x).iter().all(|r| r.0 && r.1.steps as u64 <= limit))
+    };
+    let core = filler.filter(|_| works(&filled)).map(|fill| {
+        let mut m = filled.clone();
+        for &i in &ops {
+            let op = std::mem::replace(&mut m[i], fill);
+            if !works(&m) {
+                m[i] = op;
+            }
+        }
+        m
+    });
+    Profile { ops: ops.len(), solo: [f.0, s.0], cost: [f.1.steps, s.1.steps], essential, core }
 }
