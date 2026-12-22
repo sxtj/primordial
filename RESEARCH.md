@@ -19,7 +19,7 @@ epoch 300, `78acc97513f9bcc1`).
   whole-cell death law the README's zero-copy section said was missing.
 - `[machine] schedule = "concurrent"`: covered under experiment 2.
 - `[disease]`: two identical programs that meet both die. Experiment 10. With `target = "method"`, two programs that
-  copy the same way. Experiment 11.
+  copy the same way. Experiment 11. With `target = "net"`, two programs whose copies come out the same way round. Experiment 12.
 - `[energy] starve = true`: a cell left with no energy after the collisions dies, and its bytes
   are reclaimed. Experiment 4.
 - The `zero` primitive (`tape[h0] = 0`) was already in the engine. Experiment 5 encodes it as `_`.
@@ -805,6 +805,149 @@ Don't say on camera:
 - "The trick disappears the moment the disease stops." It faded within about 1,000 epochs in 2 runs, and lingered almost to the end in another.
 - "It happened right away." In one run it took 10,400 epochs.
 
+## Experiment 12: a disease that matches where the copy lands
+
+- **H12**: experiment 11's disease was dodged by writing every byte twice, because it compared one write with the next. If the disease
+  matches where each byte *ends up*, that hole is closed. Then programs must find a functionally different way to copy, find another
+  hole, or live on thinly. All three were open, and none was the hoped-for answer.
+- **Law**: `[disease] target = "net"` (`src/net.rs`). A cell is run alone against an empty partner. For every partner byte written by a copy, follow
+  it back to the byte of the cell it came from (last write wins, copies of copies are followed). From each written byte to the next one along,
+  compare the change in source with the change in place: the commonest decides between **mirrored** (the copy comes out back to front), **forward**
+  (same way round) and **other**. Fewer than 8 such pairs is no arrangement, and no arrangement never matches. If 1,500 steps show none because the budget ran
+  out, it is measured again with the full 8,192. Two non-empty cells with the same arrangement that meet both die.
+- **One change from the plan.** The plan counted only writes by the cell's own pointer. The attempts to break the rule (below) showed that to be a cheap
+  label: one or two mutations of seed 1's winners let the *partner's* pointer do the copying while the cell's own writes nothing, or scribbles something that looks forward first. So writes by
+  either pointer count. Next to an empty partner, the other pointer has nothing to run but this cell's code.
+- **Instrument**: columns `net_mirrored`, `net_forward`, `net_other`, `net_none` in `metrics.csv` (cells), and `net` in `compute profile`.
+- **Configs**: 4 `long_death` seeds, disease from 30,000, to 50,000. A: `universes/disease_net.toml`, rate 1.0. C: random pairs at rate 0.645, matched to A's mean disease
+  deaths over 31,000-50,000 (A 558.4 per epoch, C realised 547.4, 2% low). No disease: replayed for the new columns.
+- **Commands**: `scripts/net_disease.py` with `gate` (binary `runs/bin/compute-4ae681d-ec0704e1`), then with `runs/bin/compute-2d86a87-de7cf946`: `same`, `check`, `screen`, `arms 1.0`, `report`, `hidden`,
+  `near`, `handed on`, `handed off`, `resist`, `shield`, `assay`, `second`. Rule-breaking: `examples/net_escapes.rs`. Clips: `scripts/day6_clips.py`. Everything is in `runs/net/`, with the two criteria written before their runs
+  (`gate/CRITERION.md`, `screen/CRITERION.md`).
+
+**Gate: can a forward copier persist at all, if it is handed over?** Yes.
+- `FORWARDS`, the test program of `src/method.rs`, cannot. A trace confirms the suspicion: it finds the partner by looking for a zero byte there, makes its first write at step 650 of a
+  solo run, and never halts. Head-on with 300 residents of seed 2's crashed world, 0.07 cells per duel come out copying its way.
+- Two sturdier ones were written by hand (by Claude, using duels against the crashed worlds). `[}}}}}}}}-]` walks the write head 64 bytes on, counted down by a data byte, without looking at the partner. `++++++++` restores the
+  counter, `[.>}]` copies from the front, `.<]` finishes and halts. `whole` copies all 64 bytes; `short` ends after 36 and leaves the rest empty. Both give exact copies for two generations, and halt.
+- 40 copies in the crashed world of epoch 30,100, experiment 11's disease on, 16 forks. w is paired lineage fitness; "cells" counts `+1/+1` copiers, which also catches hybrids. The criterion
+  (w >= 0 at t = 20 and 50, and cells at t = 50 at least 40, in 3 of 4 seeds) was written first.
+
+| seed | unchanged, w at 20 / 50 | double-writer | `FORWARDS`; cells at 50 | `whole`; cells at 50 | `short`; cells at 50 |
+|---|---|---|---|---|---|
+| 0 | +0.11 / +0.40 | +2.44 / +3.74 | +0.06 / +0.60; 7 | +2.89 / +3.78; 1,234 | +2.87 / +3.90; 1,234 |
+| 1 | -0.09 / +0.47 | +3.27 / +4.44 | +0.02 / -0.05; 13 | +1.19 / +1.98; 627 | +1.41 / +1.82; 661 |
+| 2 | +0.11 / +0.17 | +2.75 / +3.57 | +0.37 / -0.10; 14 | +2.47 / +2.39; 1,115 | +2.35 / +2.71; 1,205 |
+| 3 | -0.13 / +0.07 | +0.14 / +0.43 | +0.14 / +0.20; 15 | +3.25 / +3.99; 974 | +3.15 / +4.04; 1,248 |
+
+  `whole` and `short` pass in 4 of 4 seeds, `FORWARDS` in 0. At 400 copies the cell counts still rise in all 4 seeds, but w at t = 50 is negative in seeds 1 and 2 (-0.15 to -0.55): two cells that
+  take each other's code swap lineages, so w misses part of the spread.
+
+**Trying to break the rule before the screen**
+- `examples/net_escapes.rs` mutates the 3 commonest programs of each crashed world and 3 hand-made variants (double write, every other byte, unrolled): all one-byte changes, then random sets of
+  2 to 4 changes, keeping mutants that still copy themselves for two generations. Under the final rule 8.0 million such mutants gave no "none" and no "other". Seed 1 gave 215 forward copiers, seeds 0, 2 and 3 none.
+- Tests: double-writing, junk, respacing, reordering, unrolling, swapped heads, slow copying and copying every other byte stay mirrored; five forward copiers are forward; 1 and 8 threads and a snapshot give the same history; `none`, `same`,
+  `random` and `method` keep their hashes (also checked on the stored runs of experiments 8b, 10 and 11, and `bff_grid.toml`: `78acc97513f9bcc1`).
+- A second implementation in Python gives the same census, cell count for cell count, on 4 snapshots.
+- Cost: 11.2 ms per epoch against 12.4 for `method` (4 runs side by side, one timing).
+- **Known hole**: a program that copies only next to a live partner shows no arrangement and is never matched (pinned in the test `known_hole`). It was never used (see below).
+
+**Check: the old escape is closed.** Same invasions, worlds crashed by the new law, 40 copies, w at t = 20: one end doubled -0.05 / +0.25 / +0.16 / +0.35, against +0.05 / +0.30 / +0.10 / +0.29 for the unchanged
+program (it was up to +3.3). The hand-made forward copier still spreads: +2.59 / +1.26 / +2.62 / +3.55.
+
+**Screen**: 3,000 epochs at rates 1.0, 0.5, 0.25 and 0.1. All 16 runs survived, so the full runs use 1.0. Mean live cells over the last 1,000 epochs: 1,534-1,548, 1,995-2,053, 2,417-2,454 and 2,739-2,782. No forward copier in any sampled row.
+
+**Full runs**, epochs 31,000-50,000. Rows are seeds 0 / 1 / 2 / 3.
+
+| | no disease | A: same arrangement | C: random pairs |
+|---|---|---|---|
+| survived | 4 of 4 | 4 of 4 | 4 of 4 |
+| live cells | 2,810 / 2,797 / 2,810 / 2,808 | 1,538 / 1,532 / 1,535 / 1,513 | 1,821 / 1,811 / 1,819 / 1,815 |
+| disease deaths per epoch | 0 | 564 / 561 / 561 / 548 | 551 / 544 / 548 / 546 |
+| mirrored (% of occupied) | 99 / 99 / 99 / 99 | 95 / 95 / 95 / 94 | 97 / 97 / 97 / 97 |
+| most forward cells in any row (201 rows) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 2 | 0 / 0 / 0 / 0 |
+| other (%) | under 0.1 | under 0.1 | under 0.1 |
+| no arrangement (%) | 0.9 / 1.2 / 0.9 / 1.0 | 5.0 / 5.1 / 4.9 / 5.5 | 3.0 / 3.4 / 3.1 / 3.4 |
+| effective genotypes | 4 / 15 / 4 / 16 | 7 / 11 / 9 / 10 | 12 / 26 / 13 / 16 |
+| copy fidelity | 0.84 / 0.81 / 0.86 / 0.74 | 1.00 / 0.99 / 1.00 / 0.99 | 0.92 / 0.89 / 0.91 / 0.91 |
+| working programs that stop after copying (%) | 87 / 93 / 86 / 96 | 31 / 12 / 11 / 16 | 54 / 37 / 41 / 31 |
+
+**Outcome: thin survival, in 4 of 4 seeds.** Half the world is gone after one epoch (live cells 2,797 / 2,743 / 2,791 / 2,865 to 1,464 / 1,529 / 1,428 / 1,404), and it stays at 55% of normal for
+20,000 epochs. No new way to copy, no new loophole, no extinction. No class took hold, so there was no arm B.
+
+**Attempts to disprove "nobody found a way out"**
+- *Did the 100-epoch rows miss it?* In the first 600 epochs of arm A, sampled every epoch, there is no forward copier in any seed.
+- *Did somebody use the known hole?* Programs with no arrangement and at least 4 cells: 30 in arm A's snapshots, 1 of them already there 1,000 epochs before (without disease: 36, 9 of them).
+- *Was there a way out?* Yes. 40 hand-made forward copiers put into arm A at 50,000 are 1,231 / 1,221 / 1,389 / 1,170 cells 50 epochs later. After 20,000 epochs under the disease, the worlds were still open to it.
+- *Then why was it not found?* The near ones do not work well enough. 13 forward mutants of seed 1's winners, put into 400 cells of its crashed world, fall to 71 cells in 50 epochs and to none within 500, in 4 of 4 longer forks (a first batch of 84 mutants
+  did the same). They work like `FORWARDS`. The hand-made copier needs a counter, a walk and a restore at once. How rare the working ones are was not measured.
+- *Did the disease at least breed better copiers?* No. Winners at 50,000 with and without a history of disease, disease off: A_d = -3.60, -1.98, -2.49, -2.82. The healthy winners also beat the diseased ones in the diseased ones' own world, by 0.6 to 1.6. Whether that comes from
+  the matching or from thin worlds in general was not tested (C was not assayed).
+
+**Handing the way out over (not planned; added after the gate)**
+- *Healthy worlds, no disease* (`handed off`): 40 copies of `short` at epoch 30,000. After 20 epochs they are 3,001 / 0 / 3,010 / 2,990 cells. In seeds 0, 2 and 3 no backwards copier is left within 50 epochs and none is back by
+  33,000. In seed 1 the forward copiers are gone within 20. So in 3 of 4 worlds, a program written by hand wiped out what 30,000 epochs of evolution had made.
+- *Crashed worlds, disease on* (`handed on`, to 50,000): at first the same, 1,284 / 465 / 1,341 / 1,326 forward cells after 100 epochs. **Then the backwards copiers came back**, in 4 of 4 worlds. The forward ones die out by 34,600 in seed 2 and 44,300 in seed 1, and
+  hold 18-20% of cells at the end in seeds 0 and 3. This is the first time here that two ways of copying lived side by side for 20,000 epochs. It is held up by a law that punishes being common.
+- **What changed: they moved their copy loop inward.** Median byte (0-63) at which the first `[{.>` of a cell starts. The 12 controls are the same four worlds under three conditions.
+
+| | epoch 36,000 | epoch 50,000 |
+|---|---|---|
+| forward copiers handed over | 24 / 22 / 20 / 25 | 23 / 22 / 15 / 25 |
+| no disease | 2 / 6 / 2 / 5 | 2 / 6 / 2 / 3 |
+| A | 2 / 4 / 3 / 3 | 4 / 5 / 4 / 5 |
+| C | 2 / 7 / 10 / 5 | 3 / 10 / 2 / 5 |
+
+- *Is it a defence?* The forward copier overwrites its partner from byte 0 on, so a loop at the edge is hit first. A loop at 20-25 is still in its path (it writes bytes 0-35), only later. Tested with an
+  intervention, disease on, 40 copies: the dominant of 30,000 as it was (**edge**), and the same instructions in the same order packed into the middle (**middle**). Packing also makes the program run on
+  for all 8,192 steps where the original halts after about 370, so a third version keeps the edge and the spacing and only loses the halt (**edge, no halt**: one instruction blanked). w at t = 20 / 50:
+
+| seed | rival there: edge | edge, no halt | middle | no rival: edge | middle |
+|---|---|---|---|---|---|
+| 0 | +1.60 / +2.25 | +0.08 / -0.73 | +3.58 / +3.60 | +0.05 / -0.36 | -0.12 / -0.57 |
+| 1 | +0.50 / +0.84 | +0.47 / +0.97 | +0.66 / +2.04 | +0.30 / +0.02 | +0.35 / +1.11 |
+| 2 | +0.78 / +2.02 | -0.54 / -0.74 | +3.61 / +4.39 | +0.10 / -0.68 | +0.14 / -0.50 |
+| 3 | -0.42 / -0.05 | -3.43 / -2.75 | +3.62 / +5.15 | +0.29 / +0.63 | +0.12 / +0.47 |
+
+  In seeds 0, 2 and 3 the middle pays only where the rival is, and running on without halting does not explain it (alone it is a handicap there). In seed 1, the world that had resisted from the start, the middle version gains
+  about as much without the rival by t = 50, so there it is not shown to be a defence. Packing also closes the gaps between the instructions; that was not separated from the position.
+  In single collisions the edge version loses both cells to the forward copier in seeds 0, 2 and 3 (in seed 1 both are wrecked), and the middle version keeps its own and takes the other in all 4, in both orders.
+- *Do these worlds resist a second time?* 40 more forward copiers put into each at 50,000 (`resist`); forward cells at t = 0 / 20 / 50: 436 / 341 / 331, 40 / 745 / 538, 40 / 1,432 / 1,364, 427 / 374 / 396. **Seed 2 does not
+  resist**: it is as open as arm A. Seed 1 resists in part. In seeds 0 and 3, where the rival never left, its numbers do not rise. A likely reading, not tested: in seed 2 the rival was gone by 34,600, and the loop drifted back outward (20 to 15).
+- **So: with the rival there, the same directional change in 4 of 4 worlds, shown to be a defence in 3 of them, and not kept in the one of those where the rival died out.** It needed the rival and the disease together: without the disease the same rival had
+  wiped the residents out in 3 of 4 worlds before anything could evolve. It is one step, not an arms race: no counter-move by the forward copiers was seen or looked for. The opponent did not evolve; it was put there.
+
+**Limits and failures**
+- Ordinary copying has two arrangements, so a two-way split is the most this law could give. It would not have been open-ended evolution, and neither is the defence.
+- "Never found" means in 4 worlds of 4,096 cells for 20,000 epochs, starting from close relatives of one mirrored copy loop.
+- The handing-over arms and the defence were not in the plan. The idea came from looking at `handed on`, and the intervention that tests it uses the same four worlds.
+- The hand-made copiers were designed against these worlds' residents, so their success is not a fair sample of forward copiers.
+- C's rate is 2% short of A's deaths. At equal deaths A has fewer living cells than C (about 1,530 against 1,817), because its deaths come from fewer meetings that are nearly always fatal.
+- In A, 12-31% of working programs stop after copying (C: 31-54%). Thin worlds relax the selection for frugality, as in experiment 11. The middle-loop programs mostly do not stop either.
+- Double-writing still turns up by drift (382 cells in seed 3 at 48,000) and goes again (1 cell at 50,000). It no longer buys anything.
+
+**In plain English, for a 45-second video**
+
+Every program in this world copies itself backwards. Day 5's disease killed programs that copy the same way, and evolution cheated: it wrote every byte twice, and the test fell for it. So the new test only looks at where the bytes land.
+Half of each world died in one step, and this time nobody got around it. Four worlds, twenty thousand steps, nothing. Was there a way out at all? There was. We wrote a program that copies itself forwards and put forty in each world. In three of the four they
+took over in about twenty steps. But then the old programs came back. By the end all four worlds were mostly theirs. They had moved the part that does the copying further in, away from the edge, where the newcomer hits first. Evolution never found our answer. It found an answer to us.
+
+The 3 strongest numbers:
+1. 0 of 4 worlds found a way out in 20,000 steps.
+2. 40 hand-written programs became about 3,000, everyone alive, in 20 steps (3 of 4 healthy worlds; 1,400-1,500 with the disease on).
+3. The copy loop moved from the first few bytes to about byte 23 of 64 in 4 of 4 worlds with the rival (medians 20-25, against 2-10 in the 12 runs without it, epoch 36,000).
+
+Don't say on camera:
+- "Evolution couldn't solve it." It did not, in four worlds and 20,000 steps.
+- "Nothing can cheat this test." One hole is known (programs that copy only next to a live partner). Nobody used it.
+- "My program is better than evolution." It was built against these very worlds, it failed in one healthy world, and with the disease on it ended as a minority or died out.
+- "They learned", "they figured it out", "they decided to hide". Programs with the loop further in survived the meetings more often.
+- "Now they are immune." One of the four worlds lost the defence again after the rival died out there.
+- "An arms race" or "open-ended evolution". One move, against an opponent that was put there.
+- "It took over all four worlds." Three of four.
+- "I wrote it" without saying that Claude did the writing.
+- "They almost went extinct." The lowest count was 1,331 living programs.
+
 ## Synthesis
 
 **Why dominant replicators converge (supported).** Under BFF's sequential schedule only the
@@ -834,6 +977,8 @@ not this neutrality.
 | + background death 0.2 (exp. 8b, 9a) | yes | yes (0.69–0.83 for 50,000 epochs) | yes | selection on cost kept; streamlining, then stasis; no replicated directional adaptation (exp. 7) |
 | + disease: identical pairs die (exp. 10) | yes | partly (0.39–0.69) | yes | no program above ~4% after the first few hundred epochs; constant turnover of disguises around one unchanged copy loop; the old winner returns when it stops |
 | + disease: programs that copy the same way die (exp. 11) | yes | yes (0.90–0.96) | yes | a quarter fewer live cells; one extra write per byte passes as a new method in 4 of 4 runs (loophole); it fades when the disease stops |
+| + disease: programs whose copies land the same way die (exp. 12) | yes | yes (0.99–1.00) | yes | 55% of normal live cells for 20,000 epochs; nobody finds another way to copy in 4 of 4 runs, though one exists |
+| the same, with a hand-made forward copier added (exp. 12) | yes | not measured | yes | it spreads, then the residents move their copy loop inward in 4 of 4 runs and win back most or all of the world: **the first evolved answer to an opponent** (shown to be a defence in 3 of 4, lost again in 1) |
 
 **Discoveries**
 1. **The first-mover asymmetry** of sequential execution explains neutral convergence.
@@ -850,11 +995,15 @@ not this neutrality.
 4. **Two-phase life cycles recur:** mirror forms whose offspring is their reversal (experiments
    1 and 4). The interaction assay mistakes them for parasites, so assay output needs checking
    with a trace.
+5. **Pressure alone did not produce a new way to copy; an opponent produced a defence** (experiment 12). Under a disease that
+   only another way of copying escapes, 4 of 4 worlds stayed stuck for 20,000 epochs. Given a rival that copies the other way,
+   4 of 4 moved their copy loop inward, away from where it strikes first (shown to be a defence in 3). It took rival and disease
+   together: without the disease the same rival wiped out 3 of 4 worlds.
 
 **Not achieved.** No condition showed:
 - coexisting species: the effective number never exceeded 1.92 and averaged 1.01;
 - confirmed parasitism or symbiosis;
-- an arms race (no time-shift trend);
+- an arms race (no time-shift trend; one evolved defence against a hand-made rival in experiment 12, no counter-move);
 - open-ended growth of complexity.
 
 **Instrument failures** caught and corrected, kept here so they are not repeated:

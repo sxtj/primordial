@@ -152,6 +152,9 @@ pub enum Target {
     /// Pairs that copy the same way, whatever they look like: both cells are run alone and their
     /// [`crate::method`]s compared. A cell with no method never matches.
     Method,
+    /// Pairs whose copies come out arranged the same way ([`crate::net`]: mirrored, forward or other),
+    /// however they move and however often they write each byte. No arrangement never matches.
+    Net,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

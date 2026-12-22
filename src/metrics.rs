@@ -3,6 +3,7 @@
 
 use crate::detect::{self, Flow};
 use crate::method::{self, Method};
+use crate::net::Net;
 use crate::rng;
 use crate::universe::Universe;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -76,6 +77,8 @@ pub struct Stats {
     pub methods: Vec<(Method, u32, u32)>,
     /// Occupied cells with no method.
     pub no_method: usize,
+    /// Occupied cells by how their copies come out (see [`crate::net`]): mirrored, forward, other, none.
+    pub nets: [u32; 4],
     /// Filled in by [`Novelty`]: genotypes abundant for the first time since the last row, and in all.
     pub novel: usize,
     pub established: usize,
@@ -110,12 +113,12 @@ impl Novelty {
 pub const CSV_HEADER: &str = "epoch,high_order_entropy,entropy,compressed_bpb,op_frac,zero_frac,distinct_cells,top_count,\
 mean_steps,copies,self_copies,transfers,max_depth,lineages,top_lineage,hash,occupied,live,genotypes,eff_genotypes,\
 top_genotype,top_ops,hijacks,exchanges,species,eff_species,deaths,novel,established,top_gid,faithful,copies_occupied,faithful_occupied,collisions,mean_depth,disease_deaths,\
-methods,top_method_share,no_method_share";
+methods,top_method_share,no_method_share,net_mirrored,net_forward,net_other,net_none";
 
 impl Stats {
     pub fn csv(&self) -> String {
         format!(
-            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{},{},{:.2},{},{},{:.4},{:.4}",
+            "{},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{:.1},{},{},{},{},{},{},{:016x},{},{},{},{:.2},{},{},{},{},{},{:.2},{},{},{},{:016x},{},{},{},{},{:.2},{},{},{:.4},{:.4},{},{},{},{}",
             self.epoch,
             self.high_order_entropy,
             self.entropy,
@@ -154,7 +157,11 @@ impl Stats {
             self.disease_deaths,
             self.methods.iter().filter(|m| m.1 > 0).count(),
             self.methods.first().map_or(0, |m| m.1) as f64 / self.occupied.max(1) as f64,
-            self.no_method as f64 / self.occupied.max(1) as f64
+            self.no_method as f64 / self.occupied.max(1) as f64,
+            self.nets[0],
+            self.nets[1],
+            self.nets[2],
+            self.nets[3]
         )
     }
 }
@@ -206,7 +213,7 @@ pub fn measure(u: &Universe) -> Stats {
     let per_lineage: Vec<u32> = lins.chunk_by(|a, b| a == b).map(|r| r.len() as u32).collect();
     let occ: Vec<usize> = (0..u.cells()).filter(|&i| u.cell(i).iter().any(|&b| b != 0)).collect();
     let mean_depth = occ.iter().map(|&i| u.depth()[i] as f64).sum::<f64>() / occ.len().max(1) as f64;
-    let (methods, no_method) = methods(u, &occ);
+    let (methods, no_method, nets) = methods(u, &occ);
     Stats {
         epoch: u.epoch(),
         high_order_entropy: hoe,
@@ -236,22 +243,24 @@ pub fn measure(u: &Universe) -> Stats {
         mean_depth,
         methods,
         no_method,
+        nets,
         novel: 0,
         established: 0,
         ..eco
     }
 }
 
-/// Census for [`Stats::methods`] and [`Stats::no_method`] over the cells `occ`.
-fn methods(u: &Universe, occ: &[usize]) -> (Vec<(Method, u32, u32)>, usize) {
-    let mut seen: HashMap<&[u8], (Option<Method>, bool)> = HashMap::new();
+/// Census for [`Stats::methods`], [`Stats::no_method`] and [`Stats::nets`] over the cells `occ`.
+fn methods(u: &Universe, occ: &[usize]) -> (Vec<(Method, u32, u32)>, usize, [u32; 4]) {
+    let mut seen: HashMap<&[u8], (Option<Method>, bool, Option<Net>)> = HashMap::new();
     let mut count: BTreeMap<Method, (u32, u32)> = BTreeMap::new();
-    let mut none = 0;
+    let (mut none, mut nets) = (0, [0; 4]);
     for &i in occ {
-        let (found, slow) = *seen.entry(u.cell(i)).or_insert_with(|| match u.method(i) {
-            Some(m) => (Some(m), false),
-            None => (method::within(u.machine(), u.cell(i), u.config().time.max_steps), true),
+        let (found, slow, net) = *seen.entry(u.cell(i)).or_insert_with(|| match u.method(i) {
+            Some(m) => (Some(m), false, u.net(i)),
+            None => (method::within(u.machine(), u.cell(i), u.config().time.max_steps), true, u.net(i)),
         });
+        nets[net.map_or(3, |n| n as usize)] += 1;
         none += slow as usize;
         if let Some(m) = found {
             let c = count.entry(m).or_default();
@@ -260,7 +269,7 @@ fn methods(u: &Universe, occ: &[usize]) -> (Vec<(Method, u32, u32)>, usize) {
     }
     let mut all: Vec<(Method, u32, u32)> = count.into_iter().map(|(m, (n, slow))| (m, n, slow)).collect();
     all.sort_by_key(|&(_, n, slow)| std::cmp::Reverse((n, slow)));
-    (all, none)
+    (all, none, nets)
 }
 
 /// exp(Shannon entropy) of a set of counts: the number of equally common types with the same diversity.

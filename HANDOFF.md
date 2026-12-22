@@ -1,11 +1,24 @@
 # Handoff: sustained Darwinian evolution beyond replicator takeover
 
-Status, 2026-12-20. Experiments 6–11 are written up in RESEARCH.md. `cargo test --release` passes (23 unit + 10 determinism + 4 invade). Nothing is running.
+Status, 2026-12-21. Experiments 6–12 are written up in RESEARCH.md. `cargo test --release` passes (27 unit + 10 determinism + 4 invade). Nothing is running.
 
-Frozen binaries: `runs/bin/compute-4ae681d-ec0704e1` (current, Experiment 11: adds `target = "method"`, `methods.csv`, the method columns and
+Frozen binaries: `runs/bin/compute-2d86a87-de7cf946` (current, Experiment 12: adds `target = "net"`, the `net_*` columns and `net` in `profile`; also named in `runs/net/BIN`),
+`compute-4ae681d-ec0704e1` (Experiment 11: adds `target = "method"`, `methods.csv`, the method columns and
 whose pointer ran each step in `trace`), `-187124ce` (Experiment 10 sweeps), `-77a85e48` (Experiment 10 analysis: plus
 `--view genotype` and the `core` column in `profile`), `compute-67af814-98f3e24a` (Experiment 6–9 sweeps), `-73235cb7` (Experiment 7
 invasions). Never run long jobs from `target/release`.
+
+### Experiment 12 in short
+
+- `[disease] target = "net"`: two cells whose copies land the same way round (mirrored, forward, other) die. This closes Experiment 11's double-write hole. Writes by
+  either pointer count: counting only the cell's own was a cheap label escape.
+- **Outcome: thin survival, 4 of 4 runs.** About 1,530 live cells (55% of normal) for 20,000 epochs. No new way to copy, no loophole, no extinction.
+- A way out exists: 40 hand-made forward copiers (`FORWARD["short"]` in `scripts/net_disease.py`) spread at once. The test program `FORWARDS` in `src/method.rs` does not.
+- **With that rival in the world, and the disease on, the residents move their copy loop inward (median byte 20–25) in 4 of 4 runs; 12 runs without it stay at 2–10.** Packing the same instructions
+  into the middle by hand helps only where the rival is, in 3 of 4 seeds (not seed 1), and not because it stops halting. Seed 2 lost its resistance again after the rival died out there (`resist`).
+  Without the disease the rival wipes out 3 of 4 worlds. One defensive step, no counter-move seen. This part was not planned.
+- After 20,000 epochs of disease the winners lose to those that never had it (A_d −2.0 to −3.6 with the disease off; copy fidelity is higher, 0.99–1.00). Arm C was not assayed, so the cause is open.
+- Known hole, never used: programs that copy only next to a live partner (`known_hole` in `src/net.rs`).
 
 ### Experiment 11 in short
 
@@ -52,15 +65,15 @@ invasions). Never run long jobs from `target/release`.
    baseline yet). On the 128² grid starvation stops once dominants halt (8c ends as a neutral reaper).
 
 Tools added: metrics `collisions`, `mean_depth`, `abundant.csv`, `genotypes.txt`; law `[energy] patch/contrast`;
-law `[disease]`; commands `invade`, `profile`, `run --fork`, `--view genotype`; scripts `disease.py`, `disguise.py`, `method_disease.py`,
-`day4_clips.py`, `day5_clips.py`, `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
+law `[disease]`; commands `invade`, `profile`, `run --fork`, `--view genotype`; scripts `disease.py`, `disguise.py`, `method_disease.py`, `net_disease.py`,
+`day4_clips.py`, `day5_clips.py`, `day6_clips.py`, `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
 
 ### Highest-value next experiments
 
-1. **Give selection a moving target that cannot be dodged with a label** (the main gap). Disease on exact programs fails (any
-   spare instruction is an escape), and so does disease on the steps between writes (one extra write is an escape). Next: match on *where
-   each byte ends up* (which source byte the partner's byte came from). `look` in `scripts/method_disease.py` computes it ("net copying"), and it
-   saw through every double-writer in arm A. Slow copiers and programs that only copy next to a live partner would still escape. Other candidates, screened as in Exp 9a (3,000 epochs × 4 reps) before any long run:
+1. **Let the opponent evolve too** (the main gap). Labels fail as a moving target (Experiments 10 and 11), and closing the holes gives a standstill (Experiment 12), but a real
+   rival produced a functional answer. Next: do the forward copiers ever answer the middle loop? `runs/net/H_on` runs 0 and 3 still hold both kinds at 50,000. Run them on, then do
+   time-shift duels (rival of epoch X against resident of epoch Y) and repeat the hand-over with new seeds, since the defence was found and tested on the same four worlds.
+   Other candidates, screened as in Exp 9a (3,000 epochs × 4 reps) before any long run:
    - copy errors tied to replication instead of background mutation (needs a per-collision seeded RNG in the machine);
    - grid + death + starvation with invasion assays on the grid (8c is more diverse: effective genotypes 36–175);
    - the lowest death rate that still holds H (0.05–0.1 were mixed in 3,000 epochs), so starvation stays the main
@@ -88,14 +101,14 @@ and quantitative results (in `RESEARCH.md`), and keep this file current.
 
 ## Read first
 
-- `RESEARCH.md`: experiments 0–5. The key results are the agency/heredity/contact trade-off (no law tested so far gives all
-  three), and the finding that starvation is the only law that produced directional adaptation (copy-then-halt
+- `RESEARCH.md`: the Synthesis, then experiments 9–12. The key results are the agency/heredity/contact trade-off of experiments 0–5 (background death with
+  starvation later held all three), and the finding that starvation is the only law that made copying better (copy-then-halt
   programs 5–25× cheaper, the `{.>{.>` unrolled loop sweeping to ~80%).
 - `README.md`: the laws, metrics, the `ecology`/`trace` commands, and determinism.
 
 ## Engine facts that matter for this work
 
-- `cargo test --release`: 37 tests pass (23 unit + 10 determinism + 4 invade).
+- `cargo test --release`: 41 tests pass (27 unit + 10 determinism + 4 invade).
 - `src/universe.rs`, `step()`:
   - pairs collide and run in parallel (the result does not depend on the thread count);
   - energy is per slot: pooled per collision, split in proportion to what each cell brought, starvation at 0, then uniform

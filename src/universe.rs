@@ -5,6 +5,7 @@ use crate::config::{Config, Init, Output, Target};
 use crate::detect::{self, Flow};
 use crate::machine::{self, Exec, Machine, Step};
 use crate::method::{self, Method};
+use crate::net::{self, Net};
 use crate::rng::{self, Rng, mix};
 use crate::space::Topology;
 use std::collections::HashMap;
@@ -68,6 +69,8 @@ pub struct Universe {
     diseased: Vec<(u32, u32)>,
     /// Methods already measured, by cell content: a cache, not state (a method depends on nothing else).
     methods: HashMap<Box<[u8]>, Option<Method>>,
+    /// The same for [`net::of`].
+    nets: HashMap<Box<[u8]>, Option<Net>>,
 }
 
 const SNAP_MAGIC: &[u8; 8] = b"CUSNAP02";
@@ -131,6 +134,7 @@ impl Universe {
             deaths: 0,
             diseased: Vec::new(),
             methods: HashMap::new(),
+            nets: HashMap::new(),
         })
     }
 
@@ -267,8 +271,11 @@ impl Universe {
         if self.epoch < d.start || d.end.is_some_and(|e| self.epoch >= e) {
             return;
         }
-        if d.target == Target::Method {
-            self.measure_methods(threads);
+        let (m, l) = (&*self.machine, self.cfg.matter.cell_len as usize);
+        match d.target {
+            Target::Method => measure(&self.mem, l, &self.pairs, &mut self.methods, threads, |c| method::of(m, c)),
+            Target::Net => measure(&self.mem, l, &self.pairs, &mut self.nets, threads, |c| net::of(m, c, self.cfg.time.max_steps)),
+            Target::Same | Target::Random => {}
         }
         let class = detect::classes(&*self.machine);
         let key = mix(self.cfg.seed ^ DISEASE_SALT) ^ self.epoch;
@@ -280,6 +287,7 @@ impl Universe {
                     Target::Same => detect::same_program(&class, ca, cb),
                     Target::Random => true,
                     Target::Method => self.methods[ca].is_some() && self.methods[ca] == self.methods[cb],
+                    Target::Net => self.nets[ca].is_some() && self.nets[ca] == self.nets[cb],
                 };
             if hit && Rng::new(mix(key) ^ ((a as u64) << 32 | b as u64)).unit() < d.rate {
                 self.diseased.push((a, b));
@@ -292,47 +300,16 @@ impl Universe {
         }
     }
 
-    /// Measure the method of every cell about to meet a non-empty partner, unless already cached.
-    fn measure_methods(&mut self, threads: usize) {
-        const BLOCK: usize = 16;
-        let l = self.cfg.matter.cell_len as usize;
-        let (mem, m, methods) = (&self.mem, &*self.machine, &mut self.methods);
-        if methods.len() > mem.len() / l * 8 {
-            methods.clear();
-        }
-        let mut todo = Vec::new();
-        for &(a, b) in &self.pairs {
-            let pair = [a, b].map(|i| &mem[i as usize * l..][..l]);
-            if pair.iter().all(|c| full(c)) {
-                for c in pair {
-                    if !methods.contains_key(c) {
-                        methods.insert(c.into(), None);
-                        todo.push(c);
-                    }
-                }
-            }
-        }
-        let mut found = vec![None; todo.len()];
-        let jobs = Mutex::new(todo.chunks(BLOCK).zip(found.chunks_mut(BLOCK)));
-        let work = || {
-            loop {
-                let Some((cells, out)) = jobs.lock().unwrap().next() else { break };
-                cells.iter().zip(out).for_each(|(c, o)| *o = method::of(m, c));
-            }
-        };
-        std::thread::scope(|s| {
-            (1..threads).for_each(|_| drop(s.spawn(work)));
-            work();
-        });
-        for (c, r) in todo.into_iter().zip(found) {
-            *methods.get_mut(c).unwrap() = r;
-        }
-    }
-
     /// How cell `i` copies (see [`method`]).
     pub fn method(&self, i: usize) -> Option<Method> {
         let c = self.cell(i);
         self.methods.get(c).copied().unwrap_or_else(|| method::of(&*self.machine, c))
+    }
+
+    /// How the copies cell `i` makes come out (see [`net`]).
+    pub fn net(&self, i: usize) -> Option<Net> {
+        let c = self.cell(i);
+        self.nets.get(c).copied().unwrap_or_else(|| net::of(&*self.machine, c, self.cfg.time.max_steps))
     }
 
     /// Decay law: bytes fall back to zero (free substrate) at `decay_rate` per byte per epoch.
@@ -589,6 +566,48 @@ fn sample(rng: &mut Rng, p: f64, n: usize, mut f: impl FnMut(&mut Rng, usize)) {
         }
         f(rng, i);
         i += 1;
+    }
+}
+
+/// Put `of` of every cell about to meet a non-empty partner into the cache `known`.
+fn measure<T: Copy + Send>(
+    mem: &[u8],
+    l: usize,
+    pairs: &[(u32, u32)],
+    known: &mut HashMap<Box<[u8]>, Option<T>>,
+    threads: usize,
+    of: impl Fn(&[u8]) -> Option<T> + Sync,
+) {
+    const BLOCK: usize = 16;
+    if known.len() > mem.len() / l * 8 {
+        known.clear();
+    }
+    let mut todo = Vec::new();
+    for &(a, b) in pairs {
+        let pair = [a, b].map(|i| &mem[i as usize * l..][..l]);
+        if pair.iter().all(|c| full(c)) {
+            for c in pair {
+                if !known.contains_key(c) {
+                    known.insert(c.into(), None);
+                    todo.push(c);
+                }
+            }
+        }
+    }
+    let mut found = vec![None; todo.len()];
+    let jobs = Mutex::new(todo.chunks(BLOCK).zip(found.chunks_mut(BLOCK)));
+    let work = || {
+        loop {
+            let Some((cells, out)) = jobs.lock().unwrap().next() else { break };
+            cells.iter().zip(out).for_each(|(c, o)| *o = of(c));
+        }
+    };
+    std::thread::scope(|s| {
+        (1..threads).for_each(|_| drop(s.spawn(work)));
+        work();
+    });
+    for (c, r) in todo.into_iter().zip(found) {
+        *known.get_mut(c).unwrap() = r;
     }
 }
 

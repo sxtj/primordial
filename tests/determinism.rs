@@ -179,7 +179,7 @@ const SAME: Disease = Disease { rate: 1.0, start: 0, end: None, target: Target::
 
 #[test]
 fn disease_is_deterministic_and_survives_a_snapshot() {
-    for target in [Target::Same, Target::Random, Target::Method] {
+    for target in [Target::Same, Target::Random, Target::Method, Target::Net] {
         let c = sick(Some(Disease { rate: 0.5, target, ..SAME }));
         let one = run(&c, 30, 1);
         assert_eq!(one.hash(), run(&c, 30, 8).hash());
@@ -208,7 +208,7 @@ fn disease_leaves_history_alone_until_start_and_stops_at_end() {
 /// A targeted disease kills exactly the non-empty pairs that match, and nothing else.
 #[test]
 fn disease_spares_those_that_do_not_match() {
-    for target in [Target::Same, Target::Method] {
+    for target in [Target::Same, Target::Method, Target::Net] {
         let mut u = Universe::new(sick(Some(Disease { target, ..SAME }))).unwrap();
         let class = compute::detect::classes(u.machine());
         let full = |c: &[u8]| c.iter().any(|&b| b != 0);
@@ -219,8 +219,15 @@ fn disease_spares_those_that_do_not_match() {
             for e in u.events() {
                 let (a, b) = (&before[e.a as usize], &before[e.b as usize]);
                 let method = |c: &[u8]| compute::method::of(u.machine(), c);
+                let net = |c: &[u8]| compute::net::of(u.machine(), c, u.config().time.max_steps);
                 let twins = compute::detect::same_program(&class, a, b);
-                let matched = full(a) && full(b) && if target == Target::Same { twins } else { method(a).is_some() && method(a) == method(b) };
+                let matched = full(a)
+                    && full(b)
+                    && match target {
+                        Target::Method => method(a).is_some() && method(a) == method(b),
+                        Target::Net => net(a).is_some() && net(a) == net(b),
+                        _ => twins,
+                    };
                 assert_eq!(u.diseased().contains(&(e.a, e.b)), matched);
                 killed += matched as usize;
                 disguised += (matched && !twins) as usize;
@@ -230,11 +237,11 @@ fn disease_spares_those_that_do_not_match() {
             }
         }
         assert!(killed > 20 && spared > 1000, "{target:?}: killed {killed}, spared {spared}");
-        assert_eq!(disguised > 0, target == Target::Method, "{target:?}: {disguised}");
+        assert_eq!(disguised > 0, target != Target::Same, "{target:?}: {disguised}");
     }
 }
 
-/// Configs from before the method law keep their histories: hashes from compute-4ae681d-77a85e48, which predates it.
+/// Older laws keep their histories: hashes from compute-4ae681d-77a85e48, and compute-4ae681d-ec0704e1 for the method law.
 /// (Mutation uses `f64::ln`, so another platform's libm could in principle differ.)
 #[test]
 fn older_laws_keep_their_hashes() {
@@ -242,11 +249,14 @@ fn older_laws_keep_their_hashes() {
         (None, 0x9c868d3fb14f0e19),
         (Some(SAME), 0x5d70507381ed2b54),
         (Some(Disease { rate: 0.5, target: Target::Random, ..SAME }), 0x7077f689fefc4d3d),
+        (Some(Disease { target: Target::Method, ..SAME }), 0x1b09ffcd3955426e),
     ] {
         let c = sick(disease);
         assert_eq!(run(&c, 30, 8).hash(), hash, "{}", c.to_toml());
     }
-    // a method disease that never strikes is no disease
-    let c = sick(Some(Disease { rate: 0.0, target: Target::Method, ..SAME }));
-    assert_eq!(run(&c, 30, 8).hash(), run(&sick(None), 30, 8).hash());
+    // a disease that never strikes is no disease
+    for target in [Target::Method, Target::Net] {
+        let c = sick(Some(Disease { rate: 0.0, target, ..SAME }));
+        assert_eq!(run(&c, 30, 8).hash(), run(&sick(None), 30, 8).hash());
+    }
 }

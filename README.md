@@ -21,7 +21,7 @@ cargo build --release
 ./target/release/compute video universes/bff_grid.toml --every 25   # timelapse MP4 (needs ffmpeg)
 ./target/release/compute ecology runs/x/snap_0006000.bin       # who beats whom among the commonest genotypes
 ./target/release/compute invade runs/x/snap_0010000.bin --from runs/x/snap_0002000.bin  # does the past invade the present?
-./target/release/compute profile runs/x/snap_*.bin --top 3     # copy cost, essential instructions and copy method over time
+./target/release/compute profile runs/x/snap_*.bin --top 3     # copy cost, essential instructions, copy method and copy arrangement over time
 ./target/release/compute run runs/x/snap_0005000.bin --fork 1 --epochs 8000  # an alternative future from a snapshot
 cargo run --release --example seeded_replicator               # library example: a replicator takes over
 cargo test --release                                          # semantics + determinism checks
@@ -68,7 +68,7 @@ Checked against the earlier runs: in the seeded sweep it flags 8 runs with life 
 | Time | `[time]` | `epochs`, `max_steps` (budget of one collision) |
 | Energy | `[energy]` (optional) | `capacity`, `regen`: cells store energy, colliding cells pool it as their budget and split what is left. `starve = true`: a cell left with no energy dies (bytes reclaimed as zeros). `patch`, `contrast`: income on a checkerboard of `patch`-sized blocks, `regen × (1 ± contrast)`, same mean (grid coordinates; index blocks elsewhere) |
 | Death | `death_rate` | per-cell, per-epoch chance that the whole cell dies: its bytes are reclaimed as zeros and its lineage restarts |
-| Disease | `[disease]` (optional) | `rate`, `start`, `end`: when two non-empty cells are paired in epochs `start..end` and hold the same program, both die before the collision runs, with probability `rate`. `target = "method"` matches how they copy instead of what they look like: each cell is run alone against an empty partner for at most 1,500 steps, and its method is the commonest (step of the read head, step of the write head) between one byte its own pointer copies into the partner and the next; fewer than 32 such steps is no method, which never matches. A program that writes each byte twice counts as another method, a known loophole (`RESEARCH.md`, experiment 11). `target = "random"` ignores the programs (control). Its coin is a hash of seed, epoch and pair, so a run equals its disease-free twin until `start` |
+| Disease | `[disease]` (optional) | `rate`, `start`, `end`: when two non-empty cells are paired in epochs `start..end` and hold the same program, both die before the collision runs, with probability `rate`. `target = "method"` matches how they copy instead of what they look like: each cell is run alone against an empty partner for at most 1,500 steps, and its method is the commonest (step of the read head, step of the write head) between one byte its own pointer copies into the partner and the next; fewer than 32 such steps is no method, which never matches. A program that writes each byte twice counts as another method, a known loophole (`RESEARCH.md`, experiment 11). `target = "net"` matches where each copied byte ends up: the copy is mirrored, forward or something else, whoever's pointer wrote it, and however slowly (experiment 12; one known hole, programs that copy only next to a live partner). `target = "random"` ignores the programs (control). Its coin is a hash of seed, epoch and pair, so a run equals its disease-free twin until `start` |
 | Mutation | `mutation_rate` | per-byte, per-epoch replacement probability |
 | Decay | `decay_rate` | per-byte, per-epoch chance of falling back to zero (recycles substrate) |
 | Seed | `seed` | every random choice derives from it |
@@ -97,7 +97,7 @@ Persistence probes (seeding 8 palindromes and 8 copies of the replicator that em
 - **Budget wall (cost 128).** A 64-byte copy then needs about 8.4k steps, more than one collision's `max_steps` of 8192, so no copy can finish at any regen. With `max_steps` (and energy capacity and regen) raised to 32768, all 4 replicates survive at cost 128.
 - **Energy wall.** Where income is low and copies are dear, replicators boom and then bust. At cost 64 / regen 1024 they spread to 2,600–7,000 cells, then self-copies fall from 100–280 per epoch to 0–3, because colliding cells pool their energy and a replicator drains its partners. In 1 of the 4 runs a population survived at a steady ~150–200 self-copies per epoch. At cost 16 / regen 256, one run grew to 820 self-copies per epoch; the other three linger at 1–3, which the alive rule (2 per epoch at 8192 cells) cannot reliably call.
 
-Zero-only copying (`universes/zero_copy_probe.toml`) is sterile in a random soup: at decay rates from 0 to 0.05, a copy finds almost no zero bytes to land on. In an all-zero soup, the replicators fill the world in fewer than 16 doublings (8192 cells) and then stop, because there is no free space left. Byte-wise decay at 0.001–0.01 does not free whole cells fast enough to restart them, and 0.05 erodes the replicators. No run reached depth 16. Making this law work probably needs whole cells freed at once (a death law), which is not built.
+Zero-only copying (`universes/zero_copy_probe.toml`) is sterile in a random soup: at decay rates from 0 to 0.05, a copy finds almost no zero bytes to land on. In an all-zero soup, the replicators fill the world in fewer than 16 doublings (8192 cells) and then stop, because there is no free space left. Byte-wise decay at 0.001–0.01 does not free whole cells fast enough to restart them, and 0.05 erodes the replicators. No run reached depth 16. Making this law work probably needs whole cells freed at once. The death law (`death_rate`) now does that, but the two have not been tried together.
 
 ## Open-ended evolution
 
@@ -105,6 +105,15 @@ Zero-only copying (`universes/zero_copy_probe.toml`) is sterile in a random soup
 the concurrent schedule, genotype and species metrics, interaction assays (`compute ecology`),
 and the experiments run with them (`universes/evo_*.toml`). `scripts/evo_report.py` summarises
 their sweeps.
+
+Short version so far, all from 4,096-cell worlds:
+
+- Starvation is the only law that made programs better at copying (5–25× cheaper). Then evolution stalls.
+- Diseases that kill lookalikes, or programs that copy the same way, get dodged: by disguises (experiment 10) and by writing every byte twice (experiment 11).
+- A disease that matches where the copy lands was not dodged in 4 of 4 worlds and 20,000 epochs. They lived on at 55% of their normal numbers (experiment 12).
+- Given a hand-written rival that copies the other way round, and with that disease on, 4 of 4 worlds moved their copy loop inward, away from where the rival strikes first; none of 12 runs without the rival did. It works as a defence in 3 of the 4, and one of those lost it again after the rival died out. Without the disease the same rival wiped out 3 of 4 worlds.
+
+None of this is open-ended evolution.
 
 ## Map of physics
 
@@ -176,7 +185,7 @@ Files a run writes:
 
 | File | Contents |
 |---|---|
-| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful, collisions this epoch, mean replication depth of occupied cells, cells killed by the disease law, number of copy methods, share of occupied cells with the commonest method, share with none (defined in `RESEARCH.md`). Measuring methods runs every distinct cell once more per row: about 4% slower on one thread and 18% on ten for the paper-size soup with a row every 64 epochs |
+| `metrics.csv` | high-order entropy, Shannon entropy, compressed bits/byte, op/zero fraction, distinct cells, top count, mean steps, detector counts (copies, self-copies, transfers), deepest chain, lineages, largest lineage, state hash; then ecology: occupied and live cells, genotypes (count, effective number, top count and id, top's instruction count), hijacked copies, two-way exchanges, species (count, effective number), deaths, newly abundant and ever-abundant genotypes, faithful copies, copies into occupied cells and how many of those were faithful, collisions this epoch, mean replication depth of occupied cells, cells killed by the disease law, number of copy methods, share of occupied cells with the commonest method, share with none (defined in `RESEARCH.md`), then occupied cells whose copies come out mirrored, forward, otherwise arranged, or not at all (`net_*`). Measuring methods runs every distinct cell once more per row: about 4% slower on one thread and 18% on ten for the paper-size soup with a row every 64 epochs |
 | `abundant.csv` | per metrics row: `epoch,gid,count` for every abundant genotype (genotype lifetimes, sweeps, evolutionary activity) |
 | `methods.csv` | per metrics row: `epoch,method,count,slow` for every copy method, as `read/write` steps (`+1/-1` reads forwards and writes backwards); `slow` counts cells with no method in 1,500 steps that show this one given the full `max_steps` |
 | `genotypes.txt` | `gid epoch |program|` the first time each genotype became abundant |
@@ -196,4 +205,4 @@ High-order entropy is Shannon entropy minus compressed bits per byte, following 
 
 ## Layout
 
-`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `method.rs` (how a cell copies), `ecology.rs` (interaction assays), `invade.rs` (invasion assay and genotype profiles), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example, `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.
+`rng.rs` (owned PRNG and hash), `config.rs` (laws, sweeps, generation), `machine.rs` (instruction sets), `space.rs` (topologies and collision schedule), `universe.rs` (state, step, snapshots, events, lineage), `detect.rs` (replication detector), `method.rs` (how a cell copies), `net.rs` (where its copy lands), `ecology.rs` (interaction assays), `invade.rs` (invasion assay and genotype profiles), `map.rs` (law features and life-rate tables), `metrics.rs`, `render.rs` (frames and PNG), `main.rs` (CLI, video), `watch.rs` + `watch.html` (live viewer). `examples/` holds a library example and `net_escapes.rs` (a search for mutants that get round the `net` disease), `docs/` the quickstart and demo, `scripts/` the Python analysis helpers, and `RESEARCH.md` the lab notebook. The dependencies are `serde`, `toml` and `miniz_oxide`.

@@ -1,5 +1,6 @@
 use compute::config::{self, Config};
 use compute::method;
+use compute::net;
 use compute::metrics::{self, CSV_HEADER, Stats};
 use compute::render::{self, View};
 use compute::universe::LIFE_DEPTH;
@@ -40,7 +41,8 @@ usage:
       population, follow their lineage for E epochs against a paired control; fitness summary on stderr
   compute profile <snapshot.bin>... [--top K]
       CSV of the K commonest genotypes: replicates alone (each order), its cost, essential instructions,
-      how it copies (`method`: step of the read head / of the write head)
+      how it copies (`method`: step of the read head / of the write head) and how the copy comes out
+      (`net`: mirrored, forward, other)
   compute video <config.toml | snapshot.bin> [--out FILE.mp4] [--epochs N] [--every K] [--fps F]
                 [--view bytes|species|genotype] [--height H] [--crf Q] [--threads N] [--set key=value]...
       film a universe: one frame every K epochs (a timelapse; default ~20 s of video), encoded to MP4 by ffmpeg
@@ -626,17 +628,18 @@ fn cmd_invade(args: &[String]) -> R<()> {
 /// Solo profile of each snapshot's commonest genotypes, as CSV on stdout.
 fn cmd_profile(args: &[String]) -> R<()> {
     let k: usize = flag(args, "--top")?.unwrap_or(10);
-    println!("epoch,rank,count,ops,solo_first,solo_second,cost_first,cost_second,essential,program,core,method");
+    println!("epoch,rank,count,ops,solo_first,solo_second,cost_first,cost_second,essential,program,core,method,net");
     for path in args.iter().take_while(|a| !a.starts_with("--")) {
         let u = load(path)?;
         for (i, p) in compute::ecology::players(&u, k).iter().enumerate() {
             let f = compute::invade::profile(&u, &p.code);
             println!(
-                "{},{i},{},{},{},{},{},{},{},{},{},{}",
+                "{},{i},{},{},{},{},{},{},{},{},{},{},{}",
                 u.epoch(), p.count, f.ops, f.solo[0] as u8, f.solo[1] as u8, f.cost[0], f.cost[1],
                 f.essential.map_or(String::new(), |e| e.to_string()), csv_quote(&glyphs(&u, p.cell as usize)),
                 csv_quote(&f.core.iter().flatten().map(|&b| u.machine().glyph(b)).collect::<String>()),
-                method::of(u.machine(), &p.code).map_or(String::new(), method::show)
+                method::of(u.machine(), &p.code).map_or(String::new(), method::show),
+                net::of(u.machine(), &p.code, u.config().time.max_steps).map_or(String::new(), |n| format!("{n:?}").to_lowercase())
             );
         }
     }
