@@ -19,7 +19,7 @@ epoch 300, `78acc97513f9bcc1`).
   whole-cell death law the README's zero-copy section said was missing.
 - `[machine] schedule = "concurrent"`: covered under experiment 2.
 - `[disease]`: two identical programs that meet both die. Experiment 10. With `target = "method"`, two programs that
-  copy the same way. Experiment 11. With `target = "net"`, two programs whose copies come out the same way round. Experiment 12.
+  copy the same way. Experiment 11. With `target = "net"`, two programs whose copies come out the same way round. Experiments 12 and 13.
 - `[energy] starve = true`: a cell left with no energy after the collisions dies, and its bytes
   are reclaimed. Experiment 4.
 - The `zero` primitive (`tape[h0] = 0`) was already in the engine. Experiment 5 encodes it as `_`.
@@ -948,6 +948,126 @@ Don't say on camera:
 - "I wrote it" without saying that Claude did the writing.
 - "They almost went extinct." The lowest count was 1,331 living programs.
 
+## Experiment 13: does the defence repeat, and does the rival answer?
+
+- **Question**: in experiment 12 a hand-written forward copier (the **rival**) invaded, and the evolved programs (the **residents**) moved their copy loop inward in 4 of 4 worlds. That was found and tested on the same four worlds.
+  Does it repeat in new ones? And does the rival ever evolve an answer?
+- **Law and worlds**: `universes/answer.toml`: `long_death` with starvation, a new master seed (20261223), 8 replicates, the `net` disease at rate 1.0 from epoch 30,000. None of the 8 seeds is an old one.
+  (`runs/long_death/run_0004` to `run_0007` were not used: they reuse the old seeds and have starvation off.)
+- **Arms**, all from the same snapshot of epoch 30,100, to 50,000: **R** 40 copies of `short` planted, as in `handed on`; **N** nothing; **S** every non-empty cell replaced by `short`, the control for rivals that evolve
+  without ever meeting a resident.
+- **Criteria**: `runs/answer/CRITERION.md`, written before any run and before opening any saved snapshot. In short:
+  - *Test 1*: at 36,000, the median byte of the first `[{.>` loop is at least 8 further in with R than with N, in at least 7 of 8 worlds.
+  - *Test 2*: 40 rivals into a world of residents, disease on, 16 forks, a fresh random sample of rivals per fork, forward cells at t = 50. Against late residents the R rivals must beat both the original and the S rivals (2 SE, paired by
+    fork), and their gain over the original (log ratio) must be larger against late than against early residents. In at least 4 worlds and three quarters of the testable ones.
+  - Added before the runs: the last condition is repeated at t = 10, because the original fills undefended worlds by t = 20, so its gain there has a ceiling.
+- **Amended after Test 1 was read, before any result of Test 2**: the plan had a fallback for worlds where the rivals die out, none for worlds where the residents do. Both now use the last snapshot with at least 40 cells of each kind.
+  No threshold changed. The code of both tests was also tried on experiment 12's four worlds before the new ones were in (Test 1 gives its published medians).
+- **Commands**: `uv run scripts/answer.py BIN` with `worlds`, `arms`, `test1`, `test2`, `rivals`, `halves`, `futures`, `doubled` (and `pilot`, `saved` on experiment 12's runs), BIN = `runs/bin/compute-2d86a87-de7cf946`. A fresh build
+  gives the same hashes. Clips: `scripts/day7_clips.py`. Data: `runs/answer/`. Worlds 18 minutes, arms 28 minutes, 8 runs side by side.
+
+**Test 1: 3 of 8 worlds. It does not repeat by the rule.** Rows are worlds 0-7. The rival took hold in all 8 (at least 400 cells at 30,200; it outnumbered the residents in every one), so there is no smaller subset to report.
+
+| world | rivals at 30,200 | loop at 36,000, R / N | pass | loop at 50,000, R / N | residents / rivals at 50,000 |
+|---|---|---|---|---|---|
+| 0 | 1,313 | 18 / 5 | yes | 23 / 3 | 1,346 / 107 |
+| 1 | 1,370 | 1 / 1 | no | - / 1 | **0** / 1,356 |
+| 2 | 1,228 | 3 / 5 | no | 17 / 6 | 1,046 / 763 |
+| 3 | 906 | 11 / 3 | yes | 14 / 2 | 1,520 / 0 |
+| 4 | 1,393 | 2 / 2 | no | 25 / 2 | 1,217 / 305 |
+| 5 | 1,340 | 1 / 1 | no | - / 1 | **0** / 1,389 |
+| 6 | 1,213 | 19 / 3 | yes | 30 / 3 | 1,215 / 471 |
+| 7 | 1,374 | 3 / 2 | no | - / 1 | **0** / 1,421 |
+
+- What the rule missed: in worlds 2 and 4 the same change came later (by 49,000 and 38,000). By 50,000 it is there in 5 of 8. In the other 3 the residents are gone (by 37,000, 41,000 and 40,000).
+- Before the change the residents are a remnant, mostly 60-260 cells among about 1,350 rivals, for up to 18,000 epochs (world 2). Then the loop moves and their number jumps past 1,000 within the same 1,000 epochs.
+
+**A pattern seen after the fact, then tested: the residents live exactly where the loop moved.** To try to break it, every R world was run twice more from the same start with other random futures (16 runs; the rule was fixed before they
+started: at most 2 may be neither "defended", loop at least 8 further in than N at 50,000, nor "wiped out", under 40 residents). It held: **9 defended, 6 wiped out, 1 neither.** Over all 24 runs:
+
+| | runs | the furthest the loop ever got beyond N's (snapshots every 1,000 epochs) |
+|---|---|---|
+| residents alive at 50,000 | 15 | +12 to +32 |
+| residents wiped out | 9 | -1 to +1 |
+
+- These are 8 worlds with 3 futures each, not 24 worlds. The right-hand column was chosen after seeing the runs.
+- It is a correlation. The intervention that shows a defence is experiment 12's, in its own worlds. Here the crosses of Test 2 agree: the original rival reaches 41 / 720 / 200 / 394 cells against the late residents of worlds 0, 2, 4 and 6, and 1,357 / 1,228 /
+  1,407 / 908 against the early ones. In world 3 the difference is small (778 against 845).
+- **The one exception**: in world 0, future 101, both kinds hold about 1,000 cells each for 19,000 epochs with the residents' loop back at byte 4 (it had been 22 further in at 34,000). About half of those residents write their loop in another order (`[.{>]`), which the
+  measure does not match. Not followed up.
+- **Luck decides, not the world**: in 4 of the 8 worlds (2, 5, 6, 7) the same start ends defended in one future and wiped out in another. At 36,000 the 16 new runs have 8 defended, so the 3 of 8 above is not a freak, and neither is it 7 of 8.
+
+**Test 2: 3 of 8 worlds. The rival is not shown to answer.** All 8 were testable. Forward cells at t = 50, mean of 16 forks, from 40.
+
+| world | rivals of epoch | late residents: original / R / S | early residents: original / R / S | R beats original / beats S / gains more late | verdict |
+|---|---|---|---|---|---|
+| 0 | 50,000 | 41 / 72 / 33 | 1,357 / 61 / 25 | yes / yes / yes | pass |
+| 2 | 50,000 | 720 / 691 / 44 | 1,228 / 1,195 / 24 | no / yes / no | fail |
+| 4 | 50,000 | 200 / 194 / 67 | 1,407 / 1,291 / 17 | no / yes / no | fail |
+| 6 | 50,000 | 394 / 403 / 19 | 908 / 946 / 12 | no / yes / no | fail |
+| 1 | 36,000 (residents died out) | 1,414 / 1,433 / 1,331 | 1,403 / 1,432 / 1,332 | no / no / no | fail |
+| 3 | 37,000 (rivals died out) | 778 / 120 / 523 | 845 / 862 / 591 | no / no / no | fail |
+| 5 | 40,000 (residents died out) | 1,205 / 1,423 / 77 | 1,406 / 1,449 / 43 | yes / yes / yes | pass |
+| 7 | 39,000 (residents died out) | 1,401 / 1,454 / 748 | 1,424 / 1,426 / 1,327 | yes / yes / yes | pass, but not at t = 10 |
+
+- With the t = 10 check it is 2 of 8. Of the four worlds that still held both kinds at 50,000, 1 passes.
+- The passes are weak. In worlds 5 and 7 the "late residents" are the last remnant before extinction, with the loop still at the edge: there was no defence to answer. In world 0 the rivals gain 31 cells over the original against late residents, and have
+  lost nearly everything against early ones (61 against 1,357).
+- In world 3 the rivals did much worse than the original against the residents they had lived with, and died out soon after.
+- Trying the code on experiment 12's worlds, their late rivals beat the original in 3 of 4 (by 120, 361 and 123 cells). That run had no S rivals to compare with, so it cannot say why.
+- **What a miss could hide**: an answer slower than 20,000 epochs; one that shows only after 50 epochs, or only at high numbers; one carried by few cells of the sample; damaged mutants in the evolved samples (82-100% copy themselves for two
+  generations alone, the original always). And S is a poor yardstick (next paragraph), so "beats S" says little.
+- So there is no counter-move to trace, no change was put into the original by hand, and the R worlds were not run on to 70,000. **It is not an arms race.** Only one side is shown to move.
+
+**What the rivals did instead (seen after the fact, then predicted and tested)**
+- Left alone (S), the rivals became another program in **7 of 8 worlds**, in 6 of them by 32,000: the walk is halved from 8 to 4 (`[}}}}-]`), the program fits in 32 bytes, and it sits **twice** in each cell (6 of the 7 kept the rest of the code; world 2
+  also swapped the roles of the two heads: `[}}}}-],[>}.]`). It never halts.
+- With residents around it stayed rare: at most 7% of forward cells in any snapshot of the 8 R runs while at least 40 residents were left. In the 3 worlds where the residents had died out, it then took over (74-100% at 50,000).
+- Predictions written before the snapshots of the 16 new futures were opened: never the majority while residents live, **held in 16 of 16 runs** (at most 4%); the majority at 50,000 where the residents were gone by 42,000, **held in 6 of 6**.
+- Intervention (`doubled`): 40 copies of each S world's doubled program. Against early residents they end at 16-29 cells where the original reaches 814-1,414: worse in **7 of 7** worlds. Among rivals only they spread, from 40 to 107-389 cells in 100 epochs, in
+  **6 of 7** by the 2 SE rule (world 1: 107, SE 35).
+- So the same program, under the same law, evolves into something else depending on whether the other kind is there. Living alone rewards a form that cannot invade. The presence of residents keeps the original walk in place: that is selection against
+  losing an ability, not a new one.
+
+**Saved runs of experiment 12** (`saved`, exploratory, two worlds): in worlds 0 and 3 of `H_on`, 99-100% of the forward cells keep the original walk and copy loop at byte 20 in every snapshot to 50,000, and still write upward from byte 0. In nearly every snapshot the commonest program is still the
+one that was planted. Copies got shorter, about 30 bytes instead of 37, which saves about 28 of 320 steps. No sign of an answer.
+
+**Limits and failures**
+- Experiment 12's "4 of 4" was the lucky end of this: the new worlds give 3 of 8 at the same epoch and 5 of 8 by 50,000. The defence is common, not certain.
+- The rival is one program, written by Claude against experiment 12's residents. Another rival could fare differently.
+- The first fallback for Test 2 did not foresee residents dying out, and the amendment came after Test 1 was read.
+- `loop_at` measures one way of writing the loop. It matched 97-100% of mirrored cells in all R and N worlds at 36,000, but not in the exception above.
+- Snapshots are 1,000 epochs apart, so "the loop moves, then the residents come back" cannot be ordered more finely than that.
+- "Doubled" was defined after seeing it: both 32-byte halves of the cell hold the same instructions.
+- **Arm N repeats experiment 12's main result** in 8 new worlds: 20,000 epochs under the disease, no extinction (1,475-1,585 live cells at the end) and no other way of copying takes hold. World 7 had up to 25 forward cells at once (35,400), more than
+  experiment 12's 2; they did not last.
+- In N's world 1, cells that copy nothing alone jump from about 80 to 750 at 49,970-50,080, fall back, and do it again at 51,380 (run on to 51,500, still high at the end). At 50,000 about half are scraps with one instruction or none, the rest mutants with a broken loop
+  (`{{{.>]`) that keep a cell when they meet a copier but were not seen to gain one (3 programs, 6 partners, both orders). Such cells never match the disease. It looks like debris, not an escape, but it was not traced further.
+- Skipped, because Test 2 failed: the hand-made transplant of a rival's change, and the runs to 70,000.
+
+**In plain English, for a 45-second video**
+
+We put two kinds of program in the same world. One had evolved there. The other was written by Claude. Each reproduces by writing itself over whatever it meets, and two of the same kind that meet both die. We did it in eight new worlds. Within a hundred steps Claude's kind was the
+majority in all eight. In three worlds the old kind was wiped out. In five it came back, and in all five it came back with the part that does the copying moved away from the edge, where Claude's program hits first. Did Claude's program find an answer to that? Not that we can show.
+When it had a world to itself it did change, into a half-size version packed in twice. That version is hopeless against the old kind, and it never took over while the old kind was alive.
+
+The 3 strongest numbers:
+1. 24 runs (8 worlds, 3 futures each): the old kind survived in 15 and was wiped out in 9. In all 15 the copy part had moved at least 12 bytes further in at some point; in the 9 it never moved more than 1.
+2. Alone, Claude's program turned into the doubled one in 7 of 8 worlds. With the old kind alive it did so in 0 of 24 runs.
+3. 40 copies became the majority of a world in 100 steps, in 8 of 8 worlds.
+
+Don't say on camera:
+- "The defence always works" or "it happened every time". 3 of 8 worlds by the rule set beforehand, 5 of 8 by the end.
+- "They survived because they moved it." They came back with it moved. The test that shows a cause is from Day 6's worlds.
+- "Claude's program fought back" or "it evolved an answer". 3 of 8, and the bar was three quarters.
+- "Claude's program can't adapt." It was not shown to in 20,000 steps, in 8 worlds.
+- "Arms race" or "open-ended evolution".
+- "24 worlds". 8 worlds, 3 futures each.
+- "They learned", "they decided", "they hid it". Programs with the copy part further in are the ones that were left.
+- "Species" as a scientific claim. They are two kinds that copy in opposite directions; the project's own species count mostly reads them as one.
+- "I wrote the rival." Claude did.
+- "The old kind won." It lost three of eight worlds, and in four of the other five Claude's kind is still there.
+
 ## Synthesis
 
 **Why dominant replicators converge (supported).** Under BFF's sequential schedule only the
@@ -979,6 +1099,7 @@ not this neutrality.
 | + disease: programs that copy the same way die (exp. 11) | yes | yes (0.90–0.96) | yes | a quarter fewer live cells; one extra write per byte passes as a new method in 4 of 4 runs (loophole); it fades when the disease stops |
 | + disease: programs whose copies land the same way die (exp. 12) | yes | yes (0.99–1.00) | yes | 55% of normal live cells for 20,000 epochs; nobody finds another way to copy in 4 of 4 runs, though one exists |
 | the same, with a hand-made forward copier added (exp. 12) | yes | not measured | yes | it spreads, then the residents move their copy loop inward in 4 of 4 runs and win back most or all of the world: **the first evolved answer to an opponent** (shown to be a defence in 3 of 4, lost again in 1) |
+| the same in 8 new worlds (exp. 13) | yes | yes (0.82–0.99) | yes | the loop moves inward in 3 of 8 by epoch 36,000 and 5 of 8 by 50,000; in the other 3 the residents are wiped out. No answer by the rival is shown (3 of 8, bar 6 of 8) |
 
 **Discoveries**
 1. **The first-mover asymmetry** of sequential execution explains neutral convergence.
@@ -998,12 +1119,20 @@ not this neutrality.
 5. **Pressure alone did not produce a new way to copy; an opponent produced a defence** (experiment 12). Under a disease that
    only another way of copying escapes, 4 of 4 worlds stayed stuck for 20,000 epochs. Given a rival that copies the other way,
    4 of 4 moved their copy loop inward, away from where it strikes first (shown to be a defence in 3). It took rival and disease
-   together: without the disease the same rival wiped out 3 of 4 worlds.
+   together: without the disease the same rival wiped out 3 of 4 worlds. In 8 new worlds (experiment 13) it was less certain:
+   3 of 8 by the epoch of the test, 5 of 8 by the end, and in the other 3 the residents died out. Over 24 runs of those worlds
+   the residents survived in 15, all with the loop moved at some point, and died out in 9, none with it moved.
+6. **Company decides what a program turns into** (experiment 13). The same hand-written copier, under the same law, became a
+   half-length program packed twice into each cell in 7 of 8 worlds of its own, and in 0 of 24 runs while residents were alive.
+   The doubled form is far worse at invading residents (7 of 7 worlds). This was predicted before the runs that confirmed it.
 
 **Not achieved.** No condition showed:
-- coexisting species: the effective number never exceeded 1.92 and averaged 1.01;
+- coexisting species: the effective number never exceeded 1.92 and averaged 1.01 (experiments 0–5). In experiment 13 two kinds that
+  copy in opposite directions share 4 of 8 worlds at 50,000, but the law kills like by like, which props up the rarer kind, and one
+  of the two was put there by hand. The species measure reads them as about one (1.00–1.13);
 - confirmed parasitism or symbiosis;
-- an arms race (no time-shift trend; one evolved defence against a hand-made rival in experiment 12, no counter-move);
+- an arms race (no time-shift trend; one evolved defence against a hand-made rival in experiments 12 and 13; a
+  counter-move by the rival was looked for in 8 worlds and not shown);
 - open-ended growth of complexity.
 
 **Instrument failures** caught and corrected, kept here so they are not repeated:
@@ -1020,7 +1149,7 @@ not this neutrality.
 
 Status 2026-12-17: items 1–3 below were run as experiments 6–9a. Starvation alone decays into L (free space lost to a
 selected frugal genotype); local income did not prevent it; background death holds heredity but evolution then stalls.
-The current ranked list is in `HANDOFF.md`.
+The project ended with experiment 13; open questions are in `HANDOFF.md`.
 
 1. **Start from the energy regime that adapts.** Concurrent schedule, regen 2,048 or 3,072,
    starvation. Run longer (50,000+ epochs), at larger scale, and on a grid. Then:

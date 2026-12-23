@@ -1,8 +1,32 @@
 # Handoff: sustained Darwinian evolution beyond replicator takeover
 
-Status, 2026-12-21. Experiments 6–12 are written up in RESEARCH.md. `cargo test --release` passes (27 unit + 10 determinism + 4 invade). Nothing is running.
+**Status, 2026-12-23: the project is finished.** Experiments 0–13 are written up in RESEARCH.md. `cargo test --release` passes (27 unit + 10 determinism + 4 invade). Nothing is running and nothing is planned.
+The engine has not changed since experiment 12.
 
-Frozen binaries: `runs/bin/compute-2d86a87-de7cf946` (current, Experiment 12: adds `target = "net"`, the `net_*` columns and `net` in `profile`; also named in `runs/net/BIN`),
+### Final result (experiment 13)
+
+- **Does the defence of experiment 12 repeat? Not by the rule: 3 of 8 new worlds** at epoch 36,000 (bar 7). By 50,000 it is there in 5; in the other 3 the residents are wiped out. In 24 runs (8 worlds, 3 futures each) the residents survive in 15,
+  all with the copy loop moved inward at some point, and die out in 9, none with it moved.
+- **Does the rival answer? Not shown: 3 of 8 worlds** (bar 6), 2 of 8 with the check against saturation. So no 70,000-epoch runs, and no arms race.
+- **Found on the way**: rivals left alone turn into a half-length program packed twice into each cell (7 of 8 worlds). With residents alive they do not (0 of 24 runs). That form cannot invade residents (7 of 7).
+
+### Open questions
+
+1. Why does the doubled form win among its own kind and lose against residents? No trace was made.
+2. World 0, future 101 (`runs/answer/R2/run_0000_101`): both kinds hold about 1,000 cells each for 19,000 epochs with the residents' loop near the edge. How?
+3. Would a rival answer in more than 20,000 epochs, or if it started from the doubled form or from another design?
+4. Is the moved loop the cause of survival in the new worlds? The hand-made test (`shield`) was only done in experiment 12's worlds.
+5. World 1 of arm N has short bursts of cells that copy nothing (up to 750, about 100 epochs, `runs/answer/N1_fine` and `N1_more`). Debris, or something that lives off the copiers for a while?
+6. The older ideas under "Highest-value next experiments" below were never run.
+
+### Where the data is
+
+`runs/` is not versioned; it is only on the machine that ran it (about 5 GB). Everything can be made again from `universes/` and `scripts/`.
+- `runs/answer/`: experiment 13. `CRITERION.md` (with its log of changes), `worlds/`, arms `R/`, `N/`, `S/`, second and third futures `R2/`, `cross/`, `doubled/`, one `.log` per command of `scripts/answer.py`.
+- `runs/net/`: experiment 12. `runs/method/`: 11. `runs/disease_same*`, `disease_random`, `disguise`: 10. `runs/long_death`: 7 to 9 and the start of 10 to 12.
+- `runs/day4_clips` to `runs/day7_clips`: video clips.
+
+Frozen binaries: `runs/bin/compute-2d86a87-de7cf946` (current, Experiments 12 and 13: adds `target = "net"`, the `net_*` columns and `net` in `profile`; also named in `runs/net/BIN`),
 `compute-4ae681d-ec0704e1` (Experiment 11: adds `target = "method"`, `methods.csv`, the method columns and
 whose pointer ran each step in `trace`), `-187124ce` (Experiment 10 sweeps), `-77a85e48` (Experiment 10 analysis: plus
 `--view genotype` and the `core` column in `profile`), `compute-67af814-98f3e24a` (Experiment 6–9 sweeps), `-73235cb7` (Experiment 7
@@ -66,11 +90,11 @@ invasions). Never run long jobs from `target/release`.
 
 Tools added: metrics `collisions`, `mean_depth`, `abundant.csv`, `genotypes.txt`; law `[energy] patch/contrast`;
 law `[disease]`; commands `invade`, `profile`, `run --fork`, `--view genotype`; scripts `disease.py`, `disguise.py`, `method_disease.py`, `net_disease.py`,
-`day4_clips.py`, `day5_clips.py`, `day6_clips.py`, `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
+`answer.py`, `day4_clips.py`, `day5_clips.py`, `day6_clips.py`, `day7_clips.py`, `regimes.py`, `invasion.py` (A_d), `timeshift.sh`, `activity.py`.
 
-### Highest-value next experiments
+### Highest-value next experiments (as of experiment 12)
 
-1. **Let the opponent evolve too** (the main gap). Labels fail as a moving target (Experiments 10 and 11), and closing the holes gives a standstill (Experiment 12), but a real
+1. *(Done: experiment 13.)* **Let the opponent evolve too** (the main gap). Labels fail as a moving target (Experiments 10 and 11), and closing the holes gives a standstill (Experiment 12), but a real
    rival produced a functional answer. Next: do the forward copiers ever answer the middle loop? `runs/net/H_on` runs 0 and 3 still hold both kinds at 50,000. Run them on, then do
    time-shift duels (rival of epoch X against resident of epoch Y) and repeat the hand-over with new seeds, since the defence was found and tested on the same four worlds.
    Other candidates, screened as in Exp 9a (3,000 epochs × 4 reps) before any long run:
@@ -101,7 +125,7 @@ and quantitative results (in `RESEARCH.md`), and keep this file current.
 
 ## Read first
 
-- `RESEARCH.md`: the Synthesis, then experiments 9–12. The key results are the agency/heredity/contact trade-off of experiments 0–5 (background death with
+- `RESEARCH.md`: the Synthesis, then experiments 9–13. The key results are the agency/heredity/contact trade-off of experiments 0–5 (background death with
   starvation later held all three), and the finding that starvation is the only law that made copying better (copy-then-halt
   programs 5–25× cheaper, the `{.>{.>` unrolled loop sweeping to ~80%).
 - `README.md`: the laws, metrics, the `ecology`/`trace` commands, and determinism.

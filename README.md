@@ -8,6 +8,32 @@ A universe is a block of memory plus a set of laws. Memory is `cells × cell_len
 
 *`universes/bff_grid.toml`, filmed with `compute video`: random bytes, no seeded program. A replicator appears and spreads over the grid.*
 
+## The project in one minute
+
+**The question.** Put random bytes in a box, let them run as programs on each other, and self-copying programs appear with nobody writing them. Then what? Does evolution keep going, or does the first good copier win and everything stop?
+
+**What happened.** Fourteen experiments, most of them in worlds of 4,096 small programs, each repeated with several random seeds and set against controls. "Steps" are epochs: one round in which every program meets another.
+
+1. **Hunger makes better copiers.** When programs starve if they waste energy, they evolve to make one copy and stop, for 5 to 25 times less energy than their ancestors. No other law here made them better at copying. (Experiment 4)
+2. **Evolution games the test.** A disease that kills programs that copy the same way was dodged in 4 of 4 worlds, by writing every byte twice: the same copy, which the test read as a new method. When the test looked at where the bytes land instead, nobody got around it in 12 worlds and 20,000 steps each. (Experiments 11, 12 and 13)
+3. **A rival can force a defence, or wipe you out.** Claude wrote a program that copies the other way round, and 40 copies of it became the majority in 8 of 8 new worlds within 100 steps. In 24 runs (8 worlds, 3 random futures each) the old programs survived 15 times, each time after their copying code had moved away from the edge, where the rival strikes first. They were wiped out 9 times, and in none of those had it moved. (In one of the 15 it later moved back.) By the stricter rule set beforehand, the defence repeated in only 3 of 8 worlds. (Experiments 12 and 13)
+4. **Company decides what a program turns into.** In worlds of its own, that same rival evolved into a half-length program packed twice into each cell, in 7 of 8 worlds. While the old programs were alive it did so in 0 of 24 runs. (Experiment 13)
+
+**What did not work.** Nothing here is open-ended evolution. Where programs did get better at copying, it was one short bout, and then they stalled. No parasites and no partnerships were confirmed, and programs did not keep getting more complex. There was no arms race either: the rival was not shown to answer the defence (it passed the test in 3 of 8 worlds, and the bar was 6).
+
+**Reproduce one result.** Finding 3, first part: eight new worlds, with and without the rival. It needs Rust and [`uv`](https://docs.astral.sh/uv/), and takes about 50 minutes on 8 cores.
+
+```
+cargo build --release && mkdir -p runs/bin && cp target/release/compute runs/bin/compute
+uv run scripts/answer.py runs/bin/compute worlds    # eight worlds from epoch 0 to 30,100
+uv run scripts/answer.py runs/bin/compute arms      # with the rival, without it, and the rival alone, to 50,000
+uv run scripts/answer.py runs/bin/compute test1     # where the copying code sits: ends with "3 of 8 worlds"
+```
+
+Only have a minute? `cargo run --release --example seeded_replicator` shows one replicator taking over a world.
+
+The full lab notebook, with every failed idea, is [`RESEARCH.md`](RESEARCH.md); its Synthesis is the place to start. The project is finished; [`HANDOFF.md`](HANDOFF.md) lists what is still open.
+
 New here? [`docs/quickstart.md`](docs/quickstart.md) is a 15-minute tour, and
 [`examples/seeded_replicator.rs`](examples/seeded_replicator.rs) is the smallest use of the library.
 
@@ -112,6 +138,7 @@ Short version so far, all from 4,096-cell worlds:
 - Diseases that kill lookalikes, or programs that copy the same way, get dodged: by disguises (experiment 10) and by writing every byte twice (experiment 11).
 - A disease that matches where the copy lands was not dodged in 4 of 4 worlds and 20,000 epochs. They lived on at 55% of their normal numbers (experiment 12).
 - Given a hand-written rival that copies the other way round, and with that disease on, 4 of 4 worlds moved their copy loop inward, away from where the rival strikes first; none of 12 runs without the rival did. It works as a defence in 3 of the 4, and one of those lost it again after the rival died out. Without the disease the same rival wiped out 3 of 4 worlds.
+- In 8 new worlds that happened in 3 by the epoch of the test and in 5 by the end; in the other 3 the residents were wiped out. The rival was not shown to answer, but in worlds of its own it evolved into something else (experiment 13).
 
 None of this is open-ended evolution.
 
